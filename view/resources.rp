@@ -108,6 +108,61 @@ tagNameIn(tag) {
   return tag.slice(1, sp)
 }
 
+/* Posisi tag buka `<name` (bukan `</name`) pada/besides from. */
+findOpenTag(html, from, name) {
+  needle = "<" + name
+  k = findFrom(html, from, needle)
+  while k >= 0 {
+    p = k + needle.length
+    after = ""
+    if p < html.length {
+      after = html[p]
+    }
+    if after == "" || after == ">" || after == "/" || after == " " ||
+       after == "\t" || after == "\n" || after == "\r" {
+      return k
+    }
+    k = findFrom(html, k + 1, needle)
+  }
+  return -1
+}
+
+/* Posisi SETELAH `</name>` yang cocok, menghitung tag buka/tutup
+ * bersarang dengan nama sama. -1 bila tidak seimbang. */
+matchClose(html, from, name) {
+  depth = 1
+  pos = from
+  closeTag = "</" + name + ">"
+  while depth > 0 {
+    closeIdx = findFrom(html, pos, closeTag)
+    if closeIdx < 0 {
+      return -1
+    }
+    openIdx = findOpenTag(html, pos, name)
+    if openIdx >= 0 && openIdx < closeIdx {
+      gt = findFrom(html, openIdx, ">")
+      if gt < 0 {
+        return -1
+      }
+      selfClosing = false
+      if gt > openIdx && html[gt - 1] == "/" {
+        selfClosing = true
+      }
+      if !selfClosing {
+        depth = depth + 1
+      }
+      pos = gt + 1
+    } else {
+      depth = depth - 1
+      pos = closeIdx + closeTag.length
+      if depth == 0 {
+        return pos
+      }
+    }
+  }
+  return -1
+}
+
 /* Path file include: relatif ke res/ project (atau folder engine). */
 includePath(src) {
   p = src
@@ -207,12 +262,11 @@ scanHtml(html, ids, local, source) {
           body = ""
         } else {
           tagName = tagNameIn(tag)
-          cl = findFrom(html, gt, "</" + tagName + ">")
-          if cl < 0 {
+          end = matchClose(html, gt + 1, tagName)
+          if end < 0 {
             end = gt + 1
             body = ""
           } else {
-            end = cl + tagName.length + 3
             body = html.slice(gt + 1, end - tagName.length - 3)
           }
         }
