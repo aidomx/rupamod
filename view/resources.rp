@@ -1,4 +1,4 @@
-import fs, os, stdstring, spec from rupa
+import fs, os, strings, json, spec from rupa
 
 /**
  * resources — builtin view engine: marker id="@name" pada HTML murni.
@@ -10,7 +10,22 @@ import fs, os, stdstring, spec from rupa
  * Bila di luar `rupa go` (spec.root kosong): fallback ke os.scriptdir
  * (folder engine); load(relative) tetap ada sebagai jalur internal.
  *
- * id="@name" bersifat TUNGGAL — dua marker dengan nama sama = error.
+ * Scan menghasilkan tiga lapis akses:
+ *
+ *   r.id.<name>        marker pertama dengan nama itu (global)
+ *   r.find(name)       sama, lewat lookup dinamis
+ *   r.file(path).name  marker milik satu file, jadi nama seperti @root
+ *                      boleh berulang antar file
+ *
+ * Nama marker yang berulang TIDAK lagi menghentikan scan: kemunculan
+ * pertama yang dipakai `r.id`, sedangkan tiap file tetap punya peta
+ * sendiri. Ini yang membuat komponen ter-scope.
+ *
+ * `<include src="...">` diperluas (relatif ke res/) sebelum scan, jadi
+ * partial tidak perlu dipindai terpisah dan boleh dipakai beberapa page.
+ *
+ * Tiap elemen membawa `children`: marker yang berada di dalam html-nya
+ * (langsung, urut posisi) — komponen bisa merangkai layout bertingkat.
  */
 
 /* Path aset/template relatif terhadap file skrip ini (fallback). */
@@ -45,18 +60,43 @@ lastLtBefore(html, limit) {
   return last
 }
 
+isNameChar(c) {
+  if c == " " || c == "\t" || c == "\n" || c == "\r" || c == "<" || c == ">" {
+    return false
+  }
+  return true
+}
+
+/* Nilai atribut `name="..."` pada open tag ("" bila bukan atribut utuh). */
+attrValue(tag, name) {
+  needle = name + "=\""
+  k = tag.indexOf(needle)
+  while k >= 0 && k > 0 && isNameChar(tag[k - 1]) {
+    k = findFrom(tag, k + 1, needle)
+  }
+  if k < 0 {
+    return ""
+  }
+  start = k + needle.length
+  q = findFrom(tag, start, "\"")
+  if q < 0 {
+    return ""
+  }
+  return tag.slice(start, q)
+}
+
 /* Nama marker pada open tag ("" bila bukan marker). */
 markerNameIn(tag) {
-  m = tag.indexOf("id=\"@")
-  if m < 0 {
-    return ""
+  return attrValue(tag, "id")
+}
+
+/* Ambil nama dari id="@name" (tanpa '@'); "" bila bukan marker. */
+markerName(tag) {
+  raw = markerNameIn(tag)
+  if raw.startsWith("@") {
+    return raw.slice(1, raw.length)
   }
-  rest = tag.slice(m + 5, tag.length)
-  ne = rest.indexOf("\"")
-  if ne < 0 {
-    return ""
-  }
-  return rest.slice(0, ne)
+  return ""
 }
 
 /* Nama tag dari open tag. */
@@ -68,9 +108,86 @@ tagNameIn(tag) {
   return tag.slice(1, sp)
 }
 
-/* Scan satu html → tambah marker ke ids. Duplikat id = error.
- * Return: -1 bila fatal, 0 OK. */
-scanHtml(html, ids, source) {
+/* Path file include: relatif ke res/ project (atau folder engine). */
+includePath(src) {
+  p = src
+  if p.startsWith("/") {
+    p = p.slice(1, p.length)
+  }
+  if type(projectRoot) == "string" {
+    return projectRoot + "/res/" + p
+  }
+  return localRoot + p
+}
+
+/* Perluas <include src="..."> secara rekursif (maks 8 tingkat). */
+expandIncludes(html, depth) {
+  if depth > 8 {
+    return html
+  }
+  out = ""
+  rest = html
+  while true {
+    k = rest.indexOf("<include")
+    if k < 0 {
+      return out + rest
+    }
+    gt = findFrom(rest, k, ">")
+    if gt < 0 {
+      return out + rest
+    }
+    tag = rest.slice(k, gt + 1)
+    src = attrValue(tag, "src")
+    out += rest.slice(0, k)
+    if src != "" {
+      full = includePath(src)
+      if fs.exists(full) {
+        out += expandIncludes(fs.read(full), depth + 1)
+      } else {
+        print("resources: include tidak ditemukan: " + src)
+      }
+    }
+    rest = rest.slice(gt + 1)
+  }
+}
+
+/* Susun relasi children dari daftar elemen satu file (urut posisi).
+ * Elemen yang berada di dalam html elemen lain menjadi child LANGSUNG
+ * induk terdekat; elemen top-level tetap tanpa parent. */
+buildChildren(list) {
+  stack = []
+  lastSource = ""
+  i = 0
+  while i < list.length {
+    el = list[i]
+    if el.source != lastSource {
+      stack = []
+      lastSource = el.source
+    }
+    while stack.length > 0 {
+      top = stack[stack.length - 1]
+      if top.pos < el.pos && el.end <= top.end {
+        break
+      }
+      stack.pop()
+    }
+    if stack.length > 0 {
+      parent = stack[stack.length - 1]
+      /* Array bersifat value: push pada `parent.children` hanya
+       * mengubah salinan — simpan kembali ke object-nya. */
+      kids = parent.children
+      kids.push(el)
+      parent.set("children", kids)
+    }
+    stack.push(el)
+    i = i + 1
+  }
+}
+
+/* Scan satu html → tambah marker ke ids (global) dan local (file).
+ * Nama ganda tidak fatal: kemunculan pertama yang disimpan. */
+scanHtml(html, ids, local, source) {
+  found = []
   i = findFrom(html, 0, "id=\"@")
   while i >= 0 {
     elemStart = lastLtBefore(html, i)
@@ -79,15 +196,11 @@ scanHtml(html, ids, source) {
     } else {
       gt = findFrom(html, elemStart, ">")
       tag = html.slice(elemStart, gt + 1)
-      name = markerNameIn(tag)
+      name = markerName(tag)
 
       if len(name) == 0 {
         i = findFrom(html, i + 5, "id=\"@")
       } else {
-        if ids.has(name) {
-          print("resources: duplikat id=\"@" + name + "\" di " + source)
-          return -1
-        }
         if tag.endsWith("/>") {
           end = gt + 1
           tagName = tag.slice(1, tag.length - 2)
@@ -113,62 +226,106 @@ scanHtml(html, ids, source) {
         el.set("pos", elemStart)
         el.set("end", end)
         el.set("source", source)
-        ids.set(name, el)
+        el.set("children", [])
+        if !ids.has(name) {
+          ids.set(name, el)
+        }
+        if !local.has(name) {
+          local.set(name, el)
+        }
+        found.push(el)
 
         i = findFrom(html, i + 5, "id=\"@")
       }
     }
   }
-  return 0
+  return found
 }
 
 /* Scan folder secara rekursif: semua *.rpx dipindai ke ids.
- * Return: -1 bila fatal (duplikat/baca gagal), 0 OK. */
-scanDir(dir, rel, ids) {
-  files = os.listdir(dir)
+ * `files` menyimpan peta marker per path (r.file). */
+scanDir(dir, rel, ids, files) {
+  all = []
+  list = os.listdir(dir)
   fi = 0
-  while fi < files.length {
-    fname = files[fi]
+  while fi < list.length {
+    fname = list[fi]
     full = dir + "/" + fname
     rpath = rel + "/" + fname
     if fs.isDir(full) {
-      if scanDir(full, rpath, ids) != 0 {
-        return -1
+      sub = scanDir(full, rpath, ids, files)
+      k = 0
+      while k < sub.length {
+        all.push(sub[k])
+        k = k + 1
       }
     } else {
       if fname.endsWith(".rpx") {
-        html = fs.read(full)
-        if scanHtml(html, ids, rpath) != 0 {
-          return -1
+        html = expandIncludes(fs.read(full), 0)
+        local = new Object()
+        found = scanHtml(html, ids, local, rpath)
+        files.set(rpath, local)
+        k = 0
+        while k < found.length {
+          all.push(found[k])
+          k = k + 1
         }
       }
     }
     fi = fi + 1
   }
-  return 0
+  return all
 }
 
 /* Internal (di luar rupa go): muat satu file relatif ke engine. */
 load(relative) {
   full = localRoot + relative
   if !fs.exists(full) {
-    return {ok: false, error: "template not found: " + full}
+    return { ok: false, error: "template not found: " + full }
   }
-  html = fs.read(full)
+  html = expandIncludes(fs.read(full), 0)
   ids = new Object()
-  if scanHtml(html, ids, relative) != 0 {
-    return {ok: false, error: "duplicate id in " + relative}
-  }
-  return {ok: true, ids: ids}
+  local = new Object()
+  found = scanHtml(html, ids, local, relative)
+  buildChildren(found)
+  return { ok: true, ids: ids, file: local }
+}
+
+/* Scan potongan HTML langsung (dipakai renderHtml dan test). */
+pub parse(html) {
+  local = new Object()
+  found = scanHtml(html, new Object(), local, "inline")
+  buildChildren(found)
+  return found
 }
 
 /* --- auto-scan: semua .rpx di res/ (rekursif) dari project root --- */
 id = new Object()
+byFile = new Object()
 if type(projectRoot) == "string" {
   resDir = projectRoot + "/res"
   if fs.exists(resDir) {
-    if scanDir(resDir, "res", id) != 0 {
-      print("resources: scan dihentikan (duplikat id)")
-    }
+    order = scanDir(resDir, "res", id, byFile)
+    buildChildren(order)
   }
+}
+
+/* Marker milik satu file: r.file("res/pages/landing.rpx"). */
+pub file(path) {
+  key = path
+  if key.startsWith("/") {
+    key = key.slice(1, key.length)
+  }
+  if !key.startsWith("res/") {
+    key = "res/" + key
+  }
+  if !byFile.has(key) {
+    return new Object()
+  }
+  return byFile.get(key)
+}
+
+/* Lookup marker berdasarkan nama (dinamis). */
+pub find(name) {
+  return id.get(name)
 }
