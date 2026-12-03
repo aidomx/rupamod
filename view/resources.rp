@@ -1,4 +1,5 @@
 import fs, os, strings, json, spec from rupa
+import parse as parseNative from rupa.view2
 
 /**
  * resources — builtin view engine: marker id="@name" pada HTML murni.
@@ -7,9 +8,6 @@ import fs, os, strings, json, spec from rupa
  * folder res/ (rekursif ke subfolder) dipindai OTOMATIS saat modul dimuat.
  * Consumer cukup pakai r.id.<name> — tidak ada r.load(...) publik.
  *
- * Bila di luar `rupa go` (spec.root kosong): fallback ke os.scriptdir
- * (folder engine); load(relative) tetap ada sebagai jalur internal.
- *
  * Scan menghasilkan tiga lapis akses:
  *
  *   r.id.<name>        marker pertama dengan nama itu (global)
@@ -17,15 +15,13 @@ import fs, os, strings, json, spec from rupa
  *   r.file(path).name  marker milik satu file, jadi nama seperti @root
  *                      boleh berulang antar file
  *
- * Nama marker yang berulang TIDAK lagi menghentikan scan: kemunculan
- * pertama yang dipakai `r.id`, sedangkan tiap file tetap punya peta
- * sendiri. Ini yang membuat komponen ter-scope.
- *
  * `<include src="...">` diperluas (relatif ke res/) sebelum scan, jadi
- * partial tidak perlu dipindai terpisah dan boleh dipakai beberapa page.
+ * partial tidak perlu dipindai terpisah.
  *
- * Tiap elemen membawa `children`: marker yang berada di dalam html-nya
- * (langsung, urut posisi) — komponen bisa merangkai layout bertingkat.
+ * Pemindaian berjalan SATU KALI dari kiri ke kanan atas seluruh html
+ * (indexOf dengan offset). Versi lama memanggil split("<") untuk setiap
+ * marker, sehingga satu file 3 KB dengan 5 marker memecah string ribuan
+ * kali — lambat dan membanjiri alokasi.
  */
 
 /* Path aset/template relatif terhadap file skrip ini (fallback). */
@@ -34,69 +30,24 @@ const localRoot = os.scriptdir() + "/"
 /* Root project dari .spec (rupa go) — null di luar go. */
 const projectRoot = spec.root
 
-/* indexOf absolut pertama needle pada html mulai offset from. */
-findFrom(html, from, needle) {
-  tail = html.slice(from, html.length)
-  rel = tail.indexOf(needle)
-  if rel < 0 {
-    return -1
-  }
-  return from + rel
-}
-
-/* Posisi '<' terakhir SEBELUM limit — via split("<"), tanpa arg start. */
-lastLtBefore(html, limit) {
-  parts = html.split("<")
-  last = -1
-  pos = parts[0].length
-  k = 1
-  while k < parts.length {
-    if pos >= 0 && pos < limit {
-      last = pos
-    }
-    pos = pos + 1 + parts[k].length
-    k = k + 1
-  }
-  return last
-}
-
-isNameChar(c) {
-  if c == " " || c == "\t" || c == "\n" || c == "\r" || c == "<" || c == ">" {
-    return false
-  }
-  return true
-}
-
-/* Nilai atribut `name="..."` pada open tag ("" bila bukan atribut utuh). */
+/* Nilai atribut `name="..."` pada open tag ("" bila bukan atribut utuh).
+ * Semua atribut didahului whitespace, jadi prefiks spasi/newline cukup
+ * tanpa membaca karakter (string tidak mendukung s[i]). */
 attrValue(tag, name) {
-  needle = name + "=\""
-  k = tag.indexOf(needle)
-  while k >= 0 && k > 0 && isNameChar(tag[k - 1]) {
-    k = findFrom(tag, k + 1, needle)
+  pair = name + "=\""
+  k = tag.indexOf(" " + pair)
+  if k < 0 {
+    k = tag.indexOf("\n" + pair)
   }
   if k < 0 {
     return ""
   }
-  start = k + needle.length
-  q = findFrom(tag, start, "\"")
+  start = tag.indexOf(pair, k) + pair.length
+  q = tag.indexOf("\"", start)
   if q < 0 {
     return ""
   }
   return tag.slice(start, q)
-}
-
-/* Nama marker pada open tag ("" bila bukan marker). */
-markerNameIn(tag) {
-  return attrValue(tag, "id")
-}
-
-/* Ambil nama dari id="@name" (tanpa '@'); "" bila bukan marker. */
-markerName(tag) {
-  raw = markerNameIn(tag)
-  if raw.startsWith("@") {
-    return raw.slice(1, raw.length)
-  }
-  return ""
 }
 
 /* Nama tag dari open tag. */
@@ -108,59 +59,13 @@ tagNameIn(tag) {
   return tag.slice(1, sp)
 }
 
-/* Posisi tag buka `<name` (bukan `</name`) pada/besides from. */
-findOpenTag(html, from, name) {
-  needle = "<" + name
-  k = findFrom(html, from, needle)
-  while k >= 0 {
-    p = k + needle.length
-    after = ""
-    if p < html.length {
-      after = html[p]
-    }
-    if after == "" || after == ">" || after == "/" || after == " " ||
-       after == "\t" || after == "\n" || after == "\r" {
-      return k
-    }
-    k = findFrom(html, k + 1, needle)
+/* Ambil nama dari id="@name" (tanpa '@'); "" bila bukan marker. */
+markerName(tag) {
+  raw = attrValue(tag, "id")
+  if raw.startsWith("@") {
+    return raw.slice(1, raw.length)
   }
-  return -1
-}
-
-/* Posisi SETELAH `</name>` yang cocok, menghitung tag buka/tutup
- * bersarang dengan nama sama. -1 bila tidak seimbang. */
-matchClose(html, from, name) {
-  depth = 1
-  pos = from
-  closeTag = "</" + name + ">"
-  while depth > 0 {
-    closeIdx = findFrom(html, pos, closeTag)
-    if closeIdx < 0 {
-      return -1
-    }
-    openIdx = findOpenTag(html, pos, name)
-    if openIdx >= 0 && openIdx < closeIdx {
-      gt = findFrom(html, openIdx, ">")
-      if gt < 0 {
-        return -1
-      }
-      selfClosing = false
-      if gt > openIdx && html[gt - 1] == "/" {
-        selfClosing = true
-      }
-      if !selfClosing {
-        depth = depth + 1
-      }
-      pos = gt + 1
-    } else {
-      depth = depth - 1
-      pos = closeIdx + closeTag.length
-      if depth == 0 {
-        return pos
-      }
-    }
-  }
-  return -1
+  return ""
 }
 
 /* Path file include: relatif ke res/ project (atau folder engine). */
@@ -187,7 +92,7 @@ expandIncludes(html, depth) {
     if k < 0 {
       return out + rest
     }
-    gt = findFrom(rest, k, ">")
+    gt = rest.indexOf(">", k)
     if gt < 0 {
       return out + rest
     }
@@ -239,59 +144,100 @@ buildChildren(list) {
   }
 }
 
+/* Posisi close tag yang benar-benar menutup elemen ini.
+ *
+ * `indexOf(close)` pertama salah untuk HTML bersarang dengan tag senama:
+ * <div id="@page"><div class="inner">…</div></div> membuat @page
+ * terpotong di </div> dalam, sehingga body/html-nya hanya sebagian dan
+ * anak-anak di luar potongan hilang dari pohon. Di sini kedalaman tag
+ * senama dihitung, jadi close yang diambil adalah pasangan sebenarnya. */
+matchClose(html, tagName, from) {
+  close = "</" + tagName + ">"
+  open = "<" + tagName
+  depth = 1
+  pos = from
+  while true {
+    c = html.indexOf(close, pos)
+    if c < 0 {
+      return -1
+    }
+    scan = html.indexOf(open, pos)
+    while scan >= 0 && scan < c {
+      nxt = html.slice(scan + open.length, scan + open.length + 1)
+      /* <div> / <div class=… / <div/> menambah kedalaman; <divx> bukan. */
+      if nxt == " " || nxt == ">" || nxt == "/" || nxt == "\n" || nxt == "\t" {
+        depth += 1
+      }
+      scan = html.indexOf(open, scan + open.length)
+    }
+    depth -= 1
+    if depth == 0 {
+      return c
+    }
+    pos = c + close.length
+  }
+}
+
 /* Scan satu html → tambah marker ke ids (global) dan local (file).
  * Nama ganda tidak fatal: kemunculan pertama yang disimpan. */
 scanHtml(html, ids, local, source) {
   found = []
-  i = findFrom(html, 0, "id=\"@")
-  while i >= 0 {
-    elemStart = lastLtBefore(html, i)
-    if elemStart < 0 {
-      i = -1
-    } else {
-      gt = findFrom(html, elemStart, ">")
-      tag = html.slice(elemStart, gt + 1)
+  pos = html.indexOf("<", 0)
+  markerAt = html.indexOf("id=\"@", 0)
+  while pos >= 0 {
+    gt = html.indexOf(">", pos)
+    if gt < 0 {
+      break
+    }
+    /* Hanya tag yang memuat id="@ yang perlu di-slice dan diparse;
+     * tag biasa dilewati (mayoritas), jadi biaya per tag tinggal dua
+     * indexOf. */
+    if markerAt >= 0 && markerAt < gt {
+      tag = html.slice(pos, gt + 1)
       name = markerName(tag)
+      markerAt = html.indexOf("id=\"@", markerAt + 5)
+    } else {
+      name = ""
+    }
 
-      if len(name) == 0 {
-        i = findFrom(html, i + 5, "id=\"@")
+    if name != "" {
+      if tag.endsWith("/>") {
+        tagName = tag.slice(1, tag.length - 2)
+        end = gt + 1
+        body = ""
       } else {
-        if tag.endsWith("/>") {
+        tagName = tagNameIn(tag)
+        close = "</" + tagName + ">"
+        cl = matchClose(html, tagName, gt + 1)
+        if cl < 0 {
           end = gt + 1
-          tagName = tag.slice(1, tag.length - 2)
           body = ""
         } else {
-          tagName = tagNameIn(tag)
-          end = matchClose(html, gt + 1, tagName)
-          if end < 0 {
-            end = gt + 1
-            body = ""
-          } else {
-            body = html.slice(gt + 1, end - tagName.length - 3)
-          }
+          end = cl + close.length
+          body = html.slice(gt + 1, cl)
         }
-
-        el = new Object()
-        el.set("name", name)
-        el.set("tag", tagName)
-        el.set("open", tag)
-        el.set("body", body)
-        el.set("html", html.slice(elemStart, end))
-        el.set("pos", elemStart)
-        el.set("end", end)
-        el.set("source", source)
-        el.set("children", [])
-        if !ids.has(name) {
-          ids.set(name, el)
-        }
-        if !local.has(name) {
-          local.set(name, el)
-        }
-        found.push(el)
-
-        i = findFrom(html, i + 5, "id=\"@")
       }
+
+      el = new Object()
+      el.set("name", name)
+      el.set("tag", tagName)
+      el.set("open", tag)
+      el.set("body", body)
+      el.set("html", html.slice(pos, end))
+      el.set("pos", pos)
+      el.set("end", end)
+      el.set("source", source)
+      el.set("children", [])
+      if !ids.has(name) {
+        ids.set(name, el)
+      }
+      if !local.has(name) {
+        local.set(name, el)
+      }
+      found.push(el)
     }
+
+    pos = html.indexOf("<", gt + 1)
   }
   return found
 }
@@ -345,12 +291,11 @@ load(relative) {
   return { ok: true, ids: ids, file: local }
 }
 
-/* Scan potongan HTML langsung (dipakai renderHtml dan test). */
+/* Scan potongan HTML langsung (dipakai renderHtml dan test).
+ * Hot path ini didelegasikan ke native supaya tidak menumpuk alokasi
+ * arena GC saat dipanggil berulang. */
 pub parse(html) {
-  local = new Object()
-  found = scanHtml(html, new Object(), local, "inline")
-  buildChildren(found)
-  return found
+  return parseNative(html)
 }
 
 /* --- auto-scan: semua .rpx di res/ (rekursif) dari project root --- */

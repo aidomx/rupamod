@@ -1,11 +1,14 @@
-import strings, json, html from rupa
-import parse from ./resources
+import render as renderNative, renderAll as renderAllNative, renderDocument as renderDocumentNative, renderHtml as renderHtmlNative from rupa.view2
 
-/**
- * render — suntik konten ke elemen dari resources (file .rpx di disk
- * tidak pernah ditulis). Hasil hanya hidup di memori / respons server.
+/* Render engine — sekarang diimplementasikan native (C) di rupa.view2.
  *
- * Sintaks template yang didukung:
+ * Alasan pindah ke native bukan sekadar kecepatan: arena GC Rupa tidak
+ * mengembalikan memori selama proses hidup, jadi render berulang dengan
+ * `parts.push` + object scope per item menumpuk alokasi sampai proses
+ * dibunuh. Implementasi native memakai malloc/realloc/free untuk semua
+ * buffer antara; hanya string hasil akhir yang masuk arena GC.
+ *
+ * Semantik tetap sama:
  *
  *   {{path}}        teks di-escape otomatis
  *   {{{path}}}      HTML mentah (tanpa escape)
@@ -17,278 +20,9 @@ import parse from ./resources
  * dipakai di dalam list.
  */
 
-/* indexOf dengan offset — method string tidak menerima argumen start. */
-findFrom(text, from, needle) {
-  rel = text.slice(from, text.length).indexOf(needle)
-  if rel < 0 {
-    return -1
-  }
-  return from + rel
-}
-
-isNameChar(c) {
-  if c == " " || c == "\t" || c == "\n" || c == "\r" || c == "<" || c == ">" {
-    return false
-  }
-  return true
-}
-
-/* Nilai atribut `name="..."` pada open tag ("" bila tidak ada). */
-attrValue(tag, name) {
-  needle = name + "=\""
-  k = tag.indexOf(needle)
-  while k >= 0 && k > 0 && isNameChar(tag[k - 1]) {
-    k = findFrom(tag, k + 1, needle)
-  }
-  if k < 0 {
-    return ""
-  }
-  start = k + needle.length
-  q = findFrom(tag, start, "\"")
-  if q < 0 {
-    return ""
-  }
-  return tag.slice(start, q)
-}
-
-/* Buang atribut direktif dari open tag hasil render. */
-stripAttr(tag, name) {
-  needle = name + "=\""
-  k = tag.indexOf(needle)
-  while k >= 0 && k > 0 && isNameChar(tag[k - 1]) {
-    k = findFrom(tag, k + 1, needle)
-  }
-  if k < 0 {
-    return tag
-  }
-  /* needle sudah memuat kutip buka (`name="`), jadi q1 = kutip tutup. */
-  q1 = findFrom(tag, k + needle.length, "\"")
-  if q1 < 0 {
-    return tag
-  }
-  from = k
-  if from > 0 && tag[from - 1] == " " {
-    from = from - 1
-  }
-  return tag.slice(0, from) + tag.slice(q1 + 1, tag.length)
-}
-
 /* Ganti body elemen dengan konten baru → html penuh siap pakai. */
-render(el, content) {
-  gt = el.html.indexOf(">")
-  if gt < 0 {
-    return el.html
-  }
-
-  sp = el.html.indexOf(" ")
-  if sp < 0 || sp > gt {
-    tagName = el.html.slice(1, gt)
-  } else {
-    tagName = el.html.slice(1, sp)
-  }
-
-  close = "</" + tagName + ">"
-  bodyEnd = el.html.length - close.length
-  if bodyEnd < gt + 1 {
-    return el.html
-  }
-
-  head = el.html.slice(0, gt + 1)
-  tail = el.html.slice(bodyEnd, el.html.length)
-  return head + content + tail
-}
-
-/* Nilai menjadi teks: null → "", skalar → string, array/object → "". */
-scalar(v) {
-  if isNull(v) {
-    return ""
-  }
-  t = type(v)
-  if t == "string" {
-    return v
-  }
-  if t == "number" || t == "decimal" || t == "boolean" {
-    return toString(v)
-  }
-  return ""
-}
-
-truthy(v) {
-  if isNull(v) {
-    return false
-  }
-  t = type(v)
-  if t == "boolean" {
-    return v
-  }
-  if t == "string" {
-    return len(v) > 0
-  }
-  if t == "number" || t == "decimal" {
-    return v != 0
-  }
-  if t == "array" {
-    return len(v) > 0
-  }
-  return true
-}
-
-/* Cari path pada scope; bila tidak ada, naik ke scope induk (repeat). */
-resolve(scope, path) {
-  if type(scope) != "object" {
-    return null
-  }
-  v = json.get(scope, path)
-  if isNull(v) {
-    parent = json.get(scope, "__parent")
-    if type(parent) == "object" {
-      return resolve(parent, path)
-    }
-  }
-  return v
-}
-
-/* Scope satu item repeat: field item + @index/@first/@last + induk. */
-childScope(item, index, total, parent) {
-  s = new Object()
-  if type(item) == "object" {
-    keys = json.keys(item)
-    i = 0
-    while i < keys.length {
-      s.set(keys[i], json.get(item, keys[i]))
-      i += 1
-    }
-  } else {
-    s.set("item", item)
-  }
-  s.set("@value", item)
-  s.set("@index", index)
-  s.set("@first", index == 0)
-  s.set("@last", index == total - 1)
-  s.set("__parent", parent)
-  return s
-}
-
-/* Ganti {{path}} / {{{path}}} pada teks. `\{{` menghasilkan literal. */
-applyBindings(text, scope) {
-  out = ""
-  pos = 0
-  n = text.length
-  while pos < n {
-    k = findFrom(text, pos, "{{")
-    if k < 0 {
-      return out + text.slice(pos, n)
-    }
-    if k > 0 && text[k - 1] == "\\" {
-      out += text.slice(pos, k - 1) + "{{"
-      pos = k + 2
-    } else {
-      /* Teks literal sebelum `{{` harus ikut (dulu hilang, sehingga
-       * `<p>Halo {{nama}}</p>` kehilangan `<p>Halo `). */
-      out += text.slice(pos, k)
-      raw = false
-      openLen = 2
-      if k + 2 < n && text[k + 2] == "{" {
-        raw = true
-        openLen = 3
-      }
-      close = "}}"
-      if raw {
-        close = "}}}"
-      }
-      end = findFrom(text, k + openLen, close)
-      if end < 0 {
-        return out + text.slice(k, n)
-      }
-      path = text.slice(k + openLen, end).trim()
-      value = scalar(resolve(scope, path))
-      if !raw {
-        value = html.escape(value)
-      }
-      out += value
-      pos = end + close.length
-    }
-  }
-  return out
-}
-
-/* Render body elemen: anak dirender dulu, sisa teks di-bind. */
-bindBody(el, scope) {
-  body = el.body
-  kids = el.children
-  out = ""
-  rest = body
-  i = 0
-  while i < kids.length {
-    child = kids[i]
-    k = rest.indexOf(child.html)
-    if k < 0 {
-      i += 1
-    } else {
-      out += applyBindings(rest.slice(0, k), scope)
-      out += renderNode(child, scope)
-      rest = rest.slice(k + child.html.length)
-      i += 1
-    }
-  }
-  return out + applyBindings(rest, scope)
-}
-
-/* Render satu elemen tanpa melihat direktif (satu salinan). */
-renderOnce(el, scope) {
-  open = stripAttr(el.open, "repeat")
-  open = stripAttr(open, "if")
-  open = applyBindings(open, scope)
-  if el.open.endsWith("/>") {
-    return open
-  }
-
-  body = ""
-  slot = resolve(scope, el.name)
-  if type(slot) == "string" {
-    body = slot
-  } else {
-    body = bindBody(el, scope)
-  }
-  return open + body + "</" + el.tag + ">"
-}
-
-/* Render satu marker beserta direktif repeat/if. */
-renderNode(el, scope) {
-  ifValue = attrValue(el.open, "if")
-  if ifValue != "" {
-    path = ifValue
-    negate = false
-    if path.startsWith("!") {
-      negate = true
-      path = path.slice(1, path.length).trim()
-    }
-    ok = truthy(resolve(scope, path))
-    if negate {
-      ok = !ok
-    }
-    if !ok {
-      return ""
-    }
-  }
-
-  repeat = attrValue(el.open, "repeat")
-  if repeat != "" {
-    items = resolve(scope, repeat)
-    if type(items) != "array" {
-      return ""
-    }
-    total = items.length
-    out = ""
-    i = 0
-    while i < total {
-      out += renderOnce(el, childScope(items[i], i, total, scope))
-      i += 1
-    }
-    return out
-  }
-
-  return renderOnce(el, scope)
+pub render(el, content) {
+  return renderNative(el, content)
 }
 
 /* Render beberapa slot sekaligus. Contoh layout:
@@ -301,25 +35,19 @@ renderNode(el, scope) {
  *   renderAll(r.id.document, { title: "Halo", page: isi })
  *
  * Mengembalikan elemen `<html>` saja — pakai renderDocument() untuk
- * dokumen lengkap dengan doctype. */
+ * dokumen lengkap dengan doctype.
+ */
 pub renderAll(el, slots) {
-  return renderNode(el, slots)
+  return renderAllNative(el, slots)
 }
 
 /* Seperti renderAll, tetapi menambahkan doctype HTML5 di depan. */
 pub renderDocument(el, slots) {
-  return "<!doctype html>\n" + renderAll(el, slots)
+  return renderDocumentNative(el, slots)
 }
 
 /* Render potongan HTML langsung (tanpa file .rpx) — satu jalur sintaks
  * yang sama dengan renderAll; berguna untuk komponen string dan test. */
 pub renderHtml(source, slots) {
-  root = new Object()
-  root.set("name", "")
-  root.set("tag", "div")
-  root.set("open", "<div>")
-  root.set("body", source)
-  root.set("html", "")
-  root.set("children", parse(source))
-  return bindBody(root, slots)
+  return renderHtmlNative(source, slots)
 }
