@@ -1,5 +1,5 @@
 import fs, os, strings, json, spec from rupa
-import parse as parseNative from rupa.view2
+import parse as parseNative from rupa.rpx
 
 /**
  * resources — builtin view engine: marker id="@name" pada HTML murni.

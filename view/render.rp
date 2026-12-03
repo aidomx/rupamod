@@ -1,6 +1,6 @@
-import render as renderNative, renderAll as renderAllNative, renderDocument as renderDocumentNative, renderHtml as renderHtmlNative from rupa.view2
+import render as renderNative, renderAll as renderAllNative, renderDocument as renderDocumentNative, renderHtml as renderHtmlNative from rupa.rpx
 
-/* Render engine — sekarang diimplementasikan native (C) di rupa.view2.
+/* Render engine — sekarang diimplementasikan native (C) di rupa.rpx.
  *
  * Alasan pindah ke native bukan sekadar kecepatan: arena GC Rupa tidak
  * mengembalikan memori selama proses hidup, jadi render berulang dengan
