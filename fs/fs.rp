@@ -9,6 +9,34 @@ read(path) {
   return fsbase.read(path)
 }
 
+/* ==================== File handle ==================== */
+
+// Buka file read-only dan kembalikan handle (annotation `FILE`).
+// Handle dipakai read/readLine/seek lalu WAJIB ditutup.
+// Catatan: bahasa Rupa belum punya parameter opsional, jadi mode
+// eksplisit punya nama sendiri (openMode) — bukan open(path, mode)
+// dengan argumen kedua boleh kosong.
+open(path) {
+  return fsbase.open(path)
+}
+
+// Buka file dengan mode eksplisit: "r", "w", "a", "r+", "w+b", ...
+openMode(path, mode) {
+  return fsbase.open(path, mode)
+}
+
+close(handle) {
+  return fsbase.close(handle)
+}
+
+seek(handle, offset) {
+  return fsbase.seek(handle, offset)
+}
+
+readLine(handle) {
+  return fsbase.readLine(handle)
+}
+
 write(path, content) {
   return fsbase.write(path, content)
 }
