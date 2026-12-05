@@ -1,0 +1,10 @@
+// index.rp — Public entry point untuk modul markdown.
+// `import markdown from rupa` binds this package object directly.
+//
+//   markdown.render("# Halo")        -> "<h1>Halo</h1>"
+//   markdown.inline("**tebal**")     -> "<strong>tebal</strong>"
+//   markdown.escape("<b>")           -> "&lt;b&gt;"
+
+export render from ./block
+export inline from ./inline
+export escape from ./escape

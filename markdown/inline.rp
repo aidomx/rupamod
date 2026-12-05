@@ -1,0 +1,150 @@
+// inline.rp — Render markdown inline (satu paragraf/baris) menjadi HTML.
+//
+// Yang didukung:
+//   `code`            -> <code>
+//   **tebal** __tebal__ -> <strong>
+//   *miring* _miring_ -> <em>
+//   ~~coret~~         -> <del>
+//   [teks](url)       -> <a>
+//   ![alt](url)       -> <img>
+//   \*                -> karakter literal
+//   dua spasi + newline -> <br>
+//
+// Semua teks di-escape; hanya tag yang dihasilkan modul ini yang mentah.
+
+import escape from ./escape
+
+isWordChar(ch) {
+  if len(ch) == 0: return false
+  letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+  return letters.indexOf(ch) >= 0
+}
+
+// Cari penutup marker yang layak: bukan tepat setelah pembuka, tidak
+// didahului spasi, dan (untuk "_") tidak diikuti huruf/angka supaya
+// snake_case tidak berubah jadi <em>.
+closeMarker(text, marker, start, underscore) {
+  pos = text.indexOf(marker, start)
+  while pos >= 0 {
+    ok = pos > start
+    if ok && text[pos - 1] == " ": ok = false
+    after = pos + len(marker)
+    // "***" penutup: jangan pakai dua bintang pertama, biar sisanya
+    // menjadi penutup emphasis di dalamnya (**tebal *miring***).
+    if ok && len(marker) == 2 && after < len(text) && text[after] == marker[0]:
+      ok = false
+    if ok && underscore && after < len(text):
+      if isWordChar(text[after]): ok = false
+    if ok: return pos
+    pos = text.indexOf(marker, pos + 1)
+  }
+  return -1
+}
+
+// [teks](url) mulai dari posisi "[", hasil [teks, url, index setelah ")"]
+parseLink(text, open) {
+  close = text.indexOf("]", open + 1)
+  if close < 0: return null
+  after = close + 1
+  if after >= len(text) || text[after] != "(": return null
+  end = text.indexOf(")", after + 1)
+  if end < 0: return null
+  return [text.slice(open + 1, close), text.slice(after + 1, end), end + 1]
+}
+
+// Render satu potongan teks inline.
+pub inline(text) {
+  if text == null: return ""
+  out = ""
+  i = 0
+  n = len(text)
+
+  while i < n {
+    ch = text[i]
+    nxt = ""
+    if i + 1 < n: nxt = text[i + 1]
+    prev = ""
+    if i > 0: prev = text[i - 1]
+
+    if ch == "\\" && i + 1 < n {
+      out = out + escape(nxt)
+      i = i + 2
+    } else if ch == "\n" {
+      if len(out) >= 2 && out[len(out) - 1] == " " && out[len(out) - 2] == " " {
+        out = out.slice(0, -2) + "<br>\n"
+      } else {
+        out = out + "\n"
+      }
+      i = i + 1
+    } else if ch == "`" {
+      close = text.indexOf("`", i + 1)
+      if close > i {
+        out = out + "<code>" + escape(text.slice(i + 1, close)) + "</code>"
+        i = close + 1
+      } else {
+        out = out + "`"
+        i = i + 1
+      }
+    } else if ch == "!" && nxt == "[" {
+      link = parseLink(text, i + 1)
+      if link != null {
+        out = out + "<img src=\"" + escape(link[1]) + "\" alt=\"" + escape(link[0]) + "\">"
+        i = link[2]
+      } else {
+        out = out + "!"
+        i = i + 1
+      }
+    } else if ch == "[" {
+      link = parseLink(text, i)
+      if link != null {
+        out = out + "<a href=\"" + escape(link[1]) + "\">" + inline(link[0]) + "</a>"
+        i = link[2]
+      } else {
+        out = out + "["
+        i = i + 1
+      }
+    } else if ch == "~" && nxt == "~" {
+      close = closeMarker(text, "~~", i + 2, false)
+      if close > 0 {
+        out = out + "<del>" + inline(text.slice(i + 2, close)) + "</del>"
+        i = close + 2
+      } else {
+        out = out + "~"
+        i = i + 1
+      }
+    } else if ch == "*" || ch == "_" {
+      canOpen = true
+      if ch == "_" && isWordChar(prev): canOpen = false
+      if canOpen && nxt == ch {
+        close = closeMarker(text, ch + ch, i + 2, ch == "_")
+        if close > 0 {
+          out = out + "<strong>" + inline(text.slice(i + 2, close)) + "</strong>"
+          i = close + 2
+        } else {
+          out = out + ch
+          i = i + 1
+        }
+      } else if canOpen {
+        close = closeMarker(text, ch, i + 1, ch == "_")
+        if close > 0 {
+          out = out + "<em>" + inline(text.slice(i + 1, close)) + "</em>"
+          i = close + 1
+        } else {
+          out = out + ch
+          i = i + 1
+        }
+      } else {
+        out = out + ch
+        i = i + 1
+      }
+    } else if ch == "&" || ch == "<" || ch == ">" || ch == "\"" || ch == "'" {
+      out = out + escape(ch)
+      i = i + 1
+    } else {
+      out = out + ch
+      i = i + 1
+    }
+  }
+
+  return out
+}

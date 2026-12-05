@@ -1,0 +1,15 @@
+// escape.rp — Escape entity HTML pada teks.
+// Dipakai untuk isi teks, isi code span, dan attribute (href/src/alt).
+
+import strings from rupa
+
+// Teks -> entity HTML: "a < b" menjadi "a &lt; b".
+pub escape(text) {
+  if text == null: return ""
+  out = strings.replaceAll(text, "&", "&amp;")
+  out = strings.replaceAll(out, "<", "&lt;")
+  out = strings.replaceAll(out, ">", "&gt;")
+  out = strings.replaceAll(out, "\"", "&quot;")
+  out = strings.replaceAll(out, "'", "&#39;")
+  return out
+}

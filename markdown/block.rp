@@ -1,0 +1,187 @@
+// block.rp — Render markdown block-level menjadi HTML.
+//
+// Yang didukung:
+//   # .. ######       -> <h1>..<h6>
+//   ``` / ~~~ fence   -> <pre><code>
+//   ---, ***, ___     -> <hr>
+//   > kutipan         -> <blockquote> (dirender rekursif)
+//   - /*/+ item       -> <ul><li>
+//   1. item           -> <ol><li>
+//   baris teks        -> <p>
+//
+// Daftar bersarang belum didukung: item daftar hanya berisi teks satu baris.
+
+import strings from rupa
+import escape from ./escape
+import inline from ./inline
+
+ltrim(line) {
+  i = 0
+  while i < len(line) && (line[i] == " " || line[i] == "\t") {
+    i = i + 1
+  }
+  return line.slice(i)
+}
+
+isBlank(line) {
+  return len(line.trim()) == 0
+}
+
+// Info fence: ["```", "rupa"] untuk "```rupa"; null bila bukan fence.
+fenceInfo(text) {
+  if text.startsWith("```"): return ["```", text.slice(3).trim()]
+  if text.startsWith("~~~"): return ["~~~", text.slice(3).trim()]
+  return null
+}
+
+headingLevel(line) {
+  t = ltrim(line)
+  n = 0
+  while n < len(t) && n < 6 && t[n] == "#" {
+    n = n + 1
+  }
+  if n == 0: return 0
+  if n >= len(t): return 0
+  if t[n] != " ": return 0
+  return n
+}
+
+isHr(line) {
+  t = ltrim(line).trim()
+  if len(t) < 3: return false
+  ch = t[0]
+  if ch != "-" && ch != "*" && ch != "_": return false
+  for i < len(t) {
+    if t[i] != ch && t[i] != " ": return false
+  }
+  return true
+}
+
+// Item daftar: [ordered, teks] atau null.
+listItem(line) {
+  t = ltrim(line)
+  if len(t) < 2: return null
+  first = t[0]
+  if (first == "-" || first == "*" || first == "+") && t[1] == " " {
+    return [false, t.slice(2)]
+  }
+  i = 0
+  while i < len(t) && "0123456789".indexOf(t[i]) >= 0 {
+    i = i + 1
+  }
+  if i > 0 && i + 1 < len(t) && t[i] == "." && t[i + 1] == " " {
+    return [true, t.slice(i + 2)]
+  }
+  return null
+}
+
+startsBlock(line) {
+  if headingLevel(line) > 0: return true
+  if fenceInfo(ltrim(line)) != null: return true
+  if isHr(line): return true
+  if listItem(line) != null: return true
+  t = ltrim(line)
+  if len(t) > 0 && t[0] == ">": return true
+  return false
+}
+
+// Render dokumen markdown menjadi HTML.
+pub render(text) {
+  if text == null: return ""
+  source = strings.replaceAll(text, "\r\n", "\n")
+  lines = source.split("\n")
+  blocks = []
+  i = 0
+  n = len(lines)
+
+  while i < n {
+    line = lines[i]
+    if isBlank(line) {
+      i = i + 1
+      continue
+    }
+
+    fence = fenceInfo(ltrim(line))
+    if fence != null {
+      marker = fence[0]
+      lang = fence[1]
+      i = i + 1
+      code = []
+      while i < n && !ltrim(lines[i]).startsWith(marker) {
+        code.push(lines[i])
+        i = i + 1
+      }
+      if i < n: i = i + 1
+      body = escape(strings.join(code, "\n"))
+      if len(lang) > 0 {
+        blocks.push("<pre><code class=\"language-" + escape(lang) + "\">" + body + "</code></pre>")
+      } else {
+        blocks.push("<pre><code>" + body + "</code></pre>")
+      }
+      continue
+    }
+
+    level = headingLevel(line)
+    if level > 0 {
+      content = ltrim(line).slice(level + 1).trim()
+      tag = "h" + toString(level)
+      blocks.push("<" + tag + ">" + inline(content) + "</" + tag + ">")
+      i = i + 1
+      continue
+    }
+
+    if isHr(line) {
+      blocks.push("<hr>")
+      i = i + 1
+      continue
+    }
+
+    t = ltrim(line)
+    if len(t) > 0 && t[0] == ">" {
+      quoted = []
+      while i < n {
+        current = ltrim(lines[i])
+        if len(current) == 0 || current[0] != ">": break
+        content = current.slice(1)
+        if len(content) > 0 && content[0] == " ": content = content.slice(1)
+        quoted.push(content)
+        i = i + 1
+      }
+      blocks.push("<blockquote>\n" + render(strings.join(quoted, "\n")) + "\n</blockquote>")
+      continue
+    }
+
+    item = listItem(line)
+    if item != null {
+      ordered = item[0]
+      items = []
+      while i < n {
+        current = listItem(lines[i])
+        if current == null || current[0] != ordered: break
+        items.push(current[1])
+        i = i + 1
+      }
+      tag = "ul"
+      if ordered: tag = "ol"
+      html = "<" + tag + ">"
+      for entry in items {
+        html = html + "<li>" + inline(entry) + "</li>"
+      }
+      html = html + "</" + tag + ">"
+      blocks.push(html)
+      continue
+    }
+
+    para = []
+    while i < n {
+      if isBlank(lines[i]): break
+      if len(para) > 0 && startsBlock(lines[i]): break
+      // Trailing space sengaja dipertahankan: dua spasi + newline = <br>.
+      para.push(ltrim(lines[i]))
+      i = i + 1
+    }
+    blocks.push("<p>" + inline(strings.join(para, "\n")) + "</p>")
+  }
+
+  return strings.join(blocks, "\n")
+}
