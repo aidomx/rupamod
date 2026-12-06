@@ -5,3 +5,4 @@ export resources from ./resources -> {
   parse: public
 }
 export render, renderAll, renderDocument, renderHtml from ./render
+export style from ./style
