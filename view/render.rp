@@ -1,3 +1,4 @@
+import strings from rupa
 import render as renderNative, renderAll as renderAllNative, renderDocument as renderDocumentNative, renderHtml as renderHtmlNative from rupa.rpx
 
 /* Render engine — sekarang diimplementasikan native (C) di rupa.rpx.
@@ -47,7 +48,8 @@ pub renderDocument(el, slots) {
 }
 
 /* Render potongan HTML langsung (tanpa file .rpx) — satu jalur sintaks
- * yang sama dengan renderAll; berguna untuk komponen string dan test. */
+ * yang sama dengan renderAll; berguna untuk komponen string dan test.
+ * `@image#nama` ikut diterjemahkan ke /images/nama. */
 pub renderHtml(source, slots) {
-  return renderHtmlNative(source, slots)
+  return renderHtmlNative(strings.replaceAll(source, "@image#", "/images/"), slots)
 }

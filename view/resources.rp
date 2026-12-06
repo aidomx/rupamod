@@ -80,6 +80,13 @@ includePath(src) {
   return localRoot + p
 }
 
+/* Referensi gambar: @image#nama → /images/nama.
+ * Selalu dari res/images/ (dipasang server pada prefix /images), tidak
+ * relatif terhadap file .rpx yang memuatnya. */
+resolveImages(html) {
+  return strings.replaceAll(html, "@image#", "/images/")
+}
+
 /* Perluas <include src="..."> secara rekursif (maks 8 tingkat). */
 expandIncludes(html, depth) {
   if depth > 8 {
@@ -261,7 +268,7 @@ scanDir(dir, rel, ids, files) {
       }
     } else {
       if fname.endsWith(".rpx") {
-        html = expandIncludes(fs.read(full), 0)
+        html = resolveImages(expandIncludes(fs.read(full), 0))
         local = new Object()
         found = scanHtml(html, ids, local, rpath)
         files.set(rpath, local)
@@ -283,7 +290,7 @@ load(relative) {
   if !fs.exists(full) {
     return { ok: false, error: "template not found: " + full }
   }
-  html = expandIncludes(fs.read(full), 0)
+  html = resolveImages(expandIncludes(fs.read(full), 0))
   ids = new Object()
   local = new Object()
   found = scanHtml(html, ids, local, relative)
@@ -295,7 +302,7 @@ load(relative) {
  * Hot path ini didelegasikan ke native supaya tidak menumpuk alokasi
  * arena GC saat dipanggil berulang. */
 pub parse(html) {
-  return parseNative(html)
+  return parseNative(resolveImages(html))
 }
 
 /* --- auto-scan: semua .rpx di res/ (rekursif) dari project root --- */
