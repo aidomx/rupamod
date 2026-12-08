@@ -1,4 +1,5 @@
-import strings from rupa
+import strings, json from rupa
+import resources from ./resources
 import render as renderNative, renderAll as renderAllNative, renderDocument as renderDocumentNative, renderHtml as renderHtmlNative from rupa.rpx
 
 /* Render engine — sekarang diimplementasikan native (C) di rupa.rpx.
@@ -21,6 +22,28 @@ import render as renderNative, renderAll as renderAllNative, renderDocument as r
  * dipakai di dalam list.
  */
 
+/* Slot `meta` diisi otomatis dari res/meta.rpx (resources.meta), kecuali
+ * pemanggil sudah menyediakannya sendiri. */
+hasKey(obj, name) {
+  keys = json.keys(obj)
+  i = 0
+  while i < keys.length {
+    if keys[i] == name { return true }
+    i = i + 1
+  }
+  return false
+}
+
+withMeta(slots) {
+  if type(slots) != "object" {
+    slots = new Object()
+  }
+  if hasKey(slots, "meta") {
+    return slots
+  }
+  return json.merge(slots, { meta: resources.meta })
+}
+
 /* Ganti body elemen dengan konten baru → html penuh siap pakai. */
 pub render(el, content) {
   return renderNative(el, content)
@@ -39,17 +62,17 @@ pub render(el, content) {
  * dokumen lengkap dengan doctype.
  */
 pub renderAll(el, slots) {
-  return renderAllNative(el, slots)
+  return renderAllNative(el, withMeta(slots))
 }
 
 /* Seperti renderAll, tetapi menambahkan doctype HTML5 di depan. */
 pub renderDocument(el, slots) {
-  return renderDocumentNative(el, slots)
+  return renderDocumentNative(el, withMeta(slots))
 }
 
 /* Render potongan HTML langsung (tanpa file .rpx) — satu jalur sintaks
  * yang sama dengan renderAll; berguna untuk komponen string dan test.
  * `@image#nama` ikut diterjemahkan ke /images/nama. */
 pub renderHtml(source, slots) {
-  return renderHtmlNative(strings.replaceAll(source, "@image#", "/images/"), slots)
+  return renderHtmlNative(strings.replaceAll(source, "@image#", "/images/"), withMeta(slots))
 }

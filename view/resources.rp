@@ -1,5 +1,6 @@
 import fs, os, strings, json, spec from rupa
 import parse as parseNative from rupa.rpx
+import * as metaBuilder from ./meta
 
 /**
  * resources — builtin view engine: marker id="@name" pada HTML murni.
@@ -315,6 +316,16 @@ if type(projectRoot) == "string" {
     buildChildren(order)
   }
 }
+
+/* --- meta.rpx: definisi meta global yang otomatis diterjemahkan --- */
+metaSource = ""
+if type(projectRoot) == "string" {
+  metaPath = projectRoot + "/res/meta.rpx"
+  if fs.exists(metaPath) {
+    metaSource = fs.read(metaPath)
+  }
+}
+pub meta = metaBuilder.build(metaSource)
 
 /* Marker milik satu file: r.file("res/pages/landing.rpx"). */
 pub file(path) {
