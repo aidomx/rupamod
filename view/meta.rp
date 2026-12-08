@@ -4,15 +4,20 @@ import strings from rupa
  *
  * Format baris (satu deklarasi per baris):
  *
- *   content = "UTF-8"                       -> <meta charset="UTF-8">
- *   view = { "content": "device-width" }    -> <meta name="viewport" content="device-width">
- *   description = "Contoh aplikasi"         -> <meta name="description" content="Contoh aplikasi">
- *   theme-color = "#2563eb"                 -> <meta name="theme-color" content="#2563eb">
+ *   charset = "UTF-8"                    -> <meta charset="UTF-8">
+ *   viewport = { width: "device-width",
+ *                initialScale: 1 }       -> <meta name="viewport"
+ *                                            content="width=device-width, initial-scale=1">
+ *   description = "Contoh aplikasi"      -> <meta name="description" content="Contoh aplikasi">
+ *   themeColor = "#2563eb"               -> <meta name="theme-color" content="#2563eb">
  *
  * Nilai object berisi pasangan key: value (key/nilai boleh dikutip atau
  * tanpa kutip), dipisah koma. Key `view`/`viewport` dipetakan ke
- * name="viewport"; key `content`/`charset` dipetakan ke charset.
- * Object boleh multi-baris selama kurung kurawal seimbang.
+ * name="viewport"; bila object-nya tidak punya `content`, pasangan di
+ * dalamnya dirangkai menjadi content `key=value` (camelCase → kebab-case).
+ * Key `content`/`charset` dipetakan ke charset. Key lain juga camelCase →
+ * kebab-case (`themeColor` → `theme-color`). Object boleh multi-baris
+ * selama kurung kurawal seimbang.
  */
 
 unquote(s) {
@@ -35,14 +40,32 @@ escapeAttr(s) {
   return out
 }
 
+/* camelCase → kebab-case (`themeColor` → `theme-color`). */
+kebab(name) {
+  out = ""
+  i = 0
+  while i < name.length {
+    c = name[i]
+    up = strings.upper(c)
+    lo = strings.lower(c)
+    if i > 0 && c == up && c != lo {
+      out = out + "-" + lo
+    } else {
+      out = out + lo
+    }
+    i = i + 1
+  }
+  return out
+}
+
 attrName(name) {
   if name == "httpEquiv" { return "http-equiv" }
-  return name
+  return kebab(name)
 }
 
 tagNameFor(key) {
   if key == "view" || key == "viewport" { return "viewport" }
-  return key
+  return kebab(key)
 }
 
 /* Kedalaman kurung kurawal di luar string. */
@@ -150,10 +173,34 @@ renderAttrs(key, pairs) {
   return out + ">"
 }
 
+pairIndex(pairs, name) {
+  i = 0
+  while i < pairs.length {
+    if pairs[i].key == name { return i }
+    i = i + 1
+  }
+  return -1
+}
+
+/* Object viewport tanpa `content` → "width=device-width, initial-scale=1". */
+viewportContent(pairs) {
+  parts = []
+  i = 0
+  while i < pairs.length {
+    parts.push(kebab(pairs[i].key) + "=" + pairs[i].value)
+    i = i + 1
+  }
+  return strings.join(parts, ", ")
+}
+
 renderMeta(key, value) {
   t = value.trim()
   if t.startsWith("{") && t.endsWith("}") {
-    return renderAttrs(key, parsePairs(t.slice(1, t.length - 1)))
+    pairs = parsePairs(t.slice(1, t.length - 1))
+    if (key == "view" || key == "viewport") && pairIndex(pairs, "content") < 0 && pairIndex(pairs, "name") < 0 {
+      return "<meta name=\"viewport\" content=\"" + escapeAttr(viewportContent(pairs)) + "\">"
+    }
+    return renderAttrs(key, pairs)
   }
 
   v = unquote(t)
@@ -163,7 +210,7 @@ renderMeta(key, value) {
   if key == "view" || key == "viewport" {
     return "<meta name=\"viewport\" content=\"" + escapeAttr(v) + "\">"
   }
-  return "<meta name=\"" + escapeAttr(key) + "\" content=\"" + escapeAttr(v) + "\">"
+  return "<meta name=\"" + escapeAttr(kebab(key)) + "\" content=\"" + escapeAttr(v) + "\">"
 }
 
 /* Ubah isi res/meta.rpx menjadi deretan tag <meta>. */
