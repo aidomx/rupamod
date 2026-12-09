@@ -72,7 +72,9 @@ pub renderDocument(el, slots) {
 
 /* Render potongan HTML langsung (tanpa file .rpx) — satu jalur sintaks
  * yang sama dengan renderAll; berguna untuk komponen string dan test.
- * `@image#nama` ikut diterjemahkan ke /images/nama. */
+ * `@image#nama` pada atribut src ikut diterjemahkan ke /images/nama. */
 pub renderHtml(source, slots) {
-  return renderHtmlNative(strings.replaceAll(source, "@image#", "/images/"), withMeta(slots))
+  src = strings.replaceAll(source, "src=\"@image#", "src=\"/images/")
+  src = strings.replaceAll(src, "src='@image#", "src='/images/")
+  return renderHtmlNative(src, withMeta(slots))
 }

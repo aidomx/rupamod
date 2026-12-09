@@ -1,4 +1,4 @@
-import fs, os, strings, json, spec from rupa
+import fs, os, strings, json, spec, markdown from rupa
 import parse as parseNative from rupa.rpx
 import * as metaBuilder from ./meta
 
@@ -83,9 +83,65 @@ includePath(src) {
 
 /* Referensi gambar: @image#nama → /images/nama.
  * Selalu dari res/images/ (dipasang server pada prefix /images), tidak
- * relatif terhadap file .rpx yang memuatnya. */
+ * relatif terhadap file .rpx yang memuatnya. Hanya nilai atribut `src`
+ * yang ditulis ulang; teks dan blok kode yang menyebut @image# dibiarkan
+ * apa adanya (dokumentasi menampilkannya sebagai contoh). */
 resolveImages(html) {
-  return strings.replaceAll(html, "@image#", "/images/")
+  out = strings.replaceAll(html, "src=\"@image#", "src=\"/images/")
+  return strings.replaceAll(out, "src='@image#", "src='/images/")
+}
+
+/* --- markdown: halaman dari berkas .md di res/ (view.engine = markdown) --- */
+
+/* Buang frontmatter `--- ... ---` di awal dokumen. */
+stripFrontmatter(source) {
+  if source.startsWith("---\n") {
+    end = source.indexOf("\n---", 4)
+    if end >= 0 {
+      rest = source.slice(end + 4, source.length)
+      if rest.startsWith("\n") {
+        rest = rest.slice(1, rest.length)
+      }
+      return rest
+    }
+  }
+  return source
+}
+
+/* Judul halaman: heading `# ...` pertama, fallback "Rupa". */
+pageTitle(md) {
+  lines = md.split("\n")
+  i = 0
+  while i < lines.length {
+    line = lines[i].trim()
+    if line.startsWith("# ") {
+      return line.slice(2, line.length).trim()
+    }
+    i = i + 1
+  }
+  return "Rupa"
+}
+
+/* Link markdown `.md` → URL bersih: `x.md` → `x`, `x.md#id` → `x#id`. */
+cleanLinks(html) {
+  out = strings.replaceAll(html, ".md\"", "\"")
+  out = strings.replaceAll(out, ".md#", "#")
+  return out
+}
+
+/* Path relatif res/ → key halaman: res/syntax/index.md → syntax. */
+pageKey(rpath) {
+  key = rpath
+  if key.startsWith("res/") {
+    key = key.slice(4, key.length)
+  }
+  if key.endsWith(".md") {
+    key = key.slice(0, key.length - 3)
+  }
+  if key != "index" && key.endsWith("/index") {
+    key = key.slice(0, key.length - 6)
+  }
+  return key
 }
 
 /* Perluas <include src="..."> secara rekursif (maks 8 tingkat). */
@@ -250,9 +306,10 @@ scanHtml(html, ids, local, source) {
   return found
 }
 
-/* Scan folder secara rekursif: semua *.rpx dipindai ke ids.
+/* Scan folder secara rekursif: semua *.rpx dipindai ke ids, dan saat
+ * engine = markdown, semua *.md dirender ke `pages`.
  * `files` menyimpan peta marker per path (r.file). */
-scanDir(dir, rel, ids, files) {
+scanDir(dir, rel, ids, files, pages, engine) {
   all = []
   list = os.listdir(dir)
   fi = 0
@@ -261,7 +318,7 @@ scanDir(dir, rel, ids, files) {
     full = dir + "/" + fname
     rpath = rel + "/" + fname
     if fs.isDir(full) {
-      sub = scanDir(full, rpath, ids, files)
+      sub = scanDir(full, rpath, ids, files, pages, engine)
       k = 0
       while k < sub.length {
         all.push(sub[k])
@@ -273,6 +330,23 @@ scanDir(dir, rel, ids, files) {
         local = new Object()
         found = scanHtml(html, ids, local, rpath)
         files.set(rpath, local)
+        k = 0
+        while k < found.length {
+          all.push(found[k])
+          k = k + 1
+        }
+      } else if engine == "markdown" && fname.endsWith(".md") {
+        md = stripFrontmatter(fs.read(full))
+        html = cleanLinks(resolveImages(markdown.render(md)))
+        local = new Object()
+        found = scanHtml(html, ids, local, rpath)
+        files.set(rpath, local)
+        page = new Object()
+        page.set("source", rpath)
+        page.set("title", pageTitle(md))
+        page.set("body", html)
+        page.set("html", html)
+        pages.set(pageKey(rpath), page)
         k = 0
         while k < found.length {
           all.push(found[k])
@@ -306,13 +380,25 @@ pub parse(html) {
   return parseNative(resolveImages(html))
 }
 
-/* --- auto-scan: semua .rpx di res/ (rekursif) dari project root --- */
+/* --- engine view dari .spec: default "rpx", markdown bila ditulis --- */
+viewEngine = "rpx"
+if type(spec.view) == "object" {
+  ve = spec.view.engine
+  if type(ve) == "string" && ve != "" {
+    viewEngine = ve
+  }
+} else if type(spec.viewEngine) == "string" && spec.viewEngine != "" {
+  viewEngine = spec.viewEngine
+}
+
+/* --- auto-scan: .rpx selalu; .md saat view.engine = markdown --- */
 id = new Object()
 byFile = new Object()
+pub pages = new Object()
 if type(projectRoot) == "string" {
   resDir = projectRoot + "/res"
   if fs.exists(resDir) {
-    order = scanDir(resDir, "res", id, byFile)
+    order = scanDir(resDir, "res", id, byFile, pages, viewEngine)
     buildChildren(order)
   }
 }
@@ -345,4 +431,54 @@ pub file(path) {
 /* Lookup marker berdasarkan nama (dinamis). */
 pub find(name) {
   return id.get(name)
+}
+
+/* Lookup halaman markdown (view.engine = markdown).
+ *
+ *   page("/")                    -> res/index.md
+ *   page("/guide/getting-started") -> res/guide/getting-started.md
+ *   page("/syntax/")             -> res/syntax/index.md
+ *   page("/syntax/import.md")    -> res/syntax/import.md
+ *
+ * Object hasil: { source, title, body, html }. Object kosong bila tidak
+ * ada — pemanggil bisa cek `type(p.body) == "string"`. */
+pub page(name) {
+  key = name
+  if type(key) != "string" {
+    return new Object()
+  }
+  q = key.indexOf("?")
+  if q >= 0 {
+    key = key.slice(0, q)
+  }
+  if key.startsWith("/") {
+    key = key.slice(1, key.length)
+  }
+  if key.startsWith("res/") {
+    key = key.slice(4, key.length)
+  }
+  if key.endsWith(".md") {
+    key = key.slice(0, key.length - 3)
+  }
+  if key == "" {
+    key = "index"
+  }
+  if key.endsWith("/") {
+    key = key + "index"
+  }
+
+  if pages.has(key) {
+    return pages.get(key)
+  }
+  idx = key + "/index"
+  if pages.has(idx) {
+    return pages.get(idx)
+  }
+  if key.endsWith("/index") {
+    base = key.slice(0, key.length - 6)
+    if pages.has(base) {
+      return pages.get(base)
+    }
+  }
+  return new Object()
 }

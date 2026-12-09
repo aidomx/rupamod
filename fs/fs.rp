@@ -49,6 +49,10 @@ remove(path) {
   return fsbase.remove(path)
 }
 
+mkdir(path) {
+  return fsbase.mkdir(path)
+}
+
 exists(path) {
   return fsbase.exists(path)
 }

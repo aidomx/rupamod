@@ -7,6 +7,7 @@
 //   > kutipan         -> <blockquote> (dirender rekursif)
 //   - /*/+ item       -> <ul><li>
 //   1. item           -> <ol><li>
+//   | a | b |         -> <table> (GFM, baris pemisah wajib)
 //   baris teks        -> <p>
 //
 // Daftar bersarang belum didukung: item daftar hanya berisi teks satu baris.
@@ -73,6 +74,54 @@ listItem(line) {
     return [true, t.slice(i + 2)]
   }
   return null
+}
+
+// Baris tabel: diawali `|` (spasi di depan boleh).
+isTableRow(line) {
+  t = ltrim(line)
+  return len(t) > 0 && t[0] == "|"
+}
+
+// Baris pemisah tabel: | --- | :---: | ... (hanya | - : dan spasi).
+isTableSep(line) {
+  t = ltrim(line).trim()
+  if len(t) == 0 || t[0] != "|": return false
+  hasDash = false
+  for i < len(t) {
+    c = t[i]
+    if c == "-": hasDash = true
+    if c != "|" && c != "-" && c != ":" && c != " ": return false
+  }
+  return hasDash
+}
+
+// Pecah baris tabel jadi sel inline: "| a | **b** |" -> ["a", "<strong>b</strong>"].
+tableCells(line) {
+  t = ltrim(line).trim()
+  if t.startsWith("|"): t = t.slice(1, len(t))
+  if t.endsWith("|"): t = t.slice(0, len(t) - 1)
+  cells = t.split("|")
+  out = []
+  for cell in cells {
+    out.push(inline(cell.trim()))
+  }
+  return out
+}
+
+// Alignment kolom dari baris pemisah: left / center / right / "".
+tableAlign(sep, index) {
+  t = ltrim(sep).trim()
+  if t.startsWith("|"): t = t.slice(1, len(t))
+  if t.endsWith("|"): t = t.slice(0, len(t) - 1)
+  cells = t.split("|")
+  if index >= len(cells): return ""
+  c = cells[index].trim()
+  left = c.startsWith(":")
+  right = c.endsWith(":")
+  if left && right: return "center"
+  if left: return "left"
+  if right: return "right"
+  return ""
 }
 
 startsBlock(line) {
@@ -148,6 +197,42 @@ pub render(text) {
         i = i + 1
       }
       blocks.push("<blockquote>\n" + render(strings.join(quoted, "\n")) + "\n</blockquote>")
+      continue
+    }
+
+    if isTableRow(line) && i + 1 < n && isTableSep(lines[i + 1]) {
+      header = tableCells(line)
+      sep = lines[i + 1]
+      i = i + 2
+      rows = []
+      while i < n && isTableRow(lines[i]) {
+        rows.push(tableCells(lines[i]))
+        i = i + 1
+      }
+      html = "<table>\n<thead><tr>"
+      col = 0
+      for cell in header {
+        align = tableAlign(sep, col)
+        attr = ""
+        if align != "": attr = " align=\"" + align + "\""
+        html = html + "<th" + attr + ">" + cell + "</th>"
+        col = col + 1
+      }
+      html = html + "</tr></thead>\n<tbody>\n"
+      for row in rows {
+        html = html + "<tr>"
+        col = 0
+        for cell in row {
+          align = tableAlign(sep, col)
+          attr = ""
+          if align != "": attr = " align=\"" + align + "\""
+          html = html + "<td" + attr + ">" + cell + "</td>"
+          col = col + 1
+        }
+        html = html + "</tr>\n"
+      }
+      html = html + "</tbody>\n</table>"
+      blocks.push(html)
       continue
     }
 
