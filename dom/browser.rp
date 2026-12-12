@@ -1,0 +1,133 @@
+// browser.rp — host DOM browser untuk `rupa.dom`.
+//
+// Modul ini mengembalikan sumber JavaScript yang dipasang di halaman.
+// Host-nya memenuhi kontrak yang sama dengan host server/tes: query, text,
+// attr, on, addClass, removeClass, toggleClass, alert, hydrate. Node adalah
+// elemen DOM asli, jadi binding Rupa yang sama bisa dipakai di browser.
+//
+// Jembatan event: form `action="/event"` dikirim lewat fetch (bukan submit
+// biasa), respons JSON berisi patch teks per marker dan script yang
+// diantrekan dom.script(). Patch diterapkan ke node yang sudah ada, jadi
+// halaman tidak reload.
+//
+// Sumber ini tidak perlu disajikan sendiri: `renderDocument(...)` di
+// `rupa.view` menyisipkannya inline begitu dokumen memuat marker dan
+// program punya handler `@event:target`. Aplikasi hanya menyediakan
+// endpoint dispatch `POST /event` (dom.dispatch + dom.responseJson).
+
+pub browserSource() {
+  return "
+(function () {
+  'use strict';
+  if (window.RupaDOM) return;
+
+  var host = {
+    query: function (selector) {
+      return document.querySelector(selector);
+    },
+    text: function (node, value) {
+      if (node) node.textContent = value;
+    },
+    attr: function (node, name, value) {
+      if (!node) return;
+      if (value === null) node.removeAttribute(name);
+      else node.setAttribute(name, value);
+    },
+    on: function (node, event, handler) {
+      if (!node) return;
+      node.addEventListener(event, function (e) { handler(e); });
+    },
+    addClass: function (node, name) {
+      if (node) node.classList.add(name);
+    },
+    removeClass: function (node, name) {
+      if (node) node.classList.remove(name);
+    },
+    toggleClass: function (node, name, force) {
+      if (!node) return;
+      if (force === null) node.classList.toggle(name);
+      else node.classList.toggle(name, !!force);
+    },
+    alert: function (message) {
+      window.alert(message);
+    },
+    hydrate: function () {
+      return null;
+    }
+  };
+
+  function run(item) {
+    if (!item) return;
+    if (item.name === 'alert') {
+      window.alert(item.message);
+      return;
+    }
+    if (typeof window.rupaScript === 'function') {
+      window.rupaScript(item.name, item.message);
+    }
+  }
+
+  function apply(payload) {
+    if (!payload) return;
+    var patches = payload.patches || [];
+    for (var i = 0; i < patches.length; i++) {
+      var node = document.getElementById(patches[i].marker);
+      if (node) node.textContent = patches[i].text;
+    }
+    var scripts = payload.scripts || [];
+    for (var j = 0; j < scripts.length; j++) run(scripts[j]);
+  }
+
+  function send(marker, eventName) {
+    var body = 'event=' + encodeURIComponent(marker) +
+               '&type=' + encodeURIComponent(eventName || 'click');
+    fetch('/event', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'Accept': 'application/json'
+      },
+      body: body,
+      credentials: 'same-origin'
+    }).then(function (res) {
+      if (!res.ok) throw new Error('event failed');
+      return res.json();
+    }).then(apply).catch(function () {
+      window.location.reload();
+    });
+  }
+
+  document.addEventListener('submit', function (event) {
+    var form = event.target;
+    if (!form || form.getAttribute('action') !== '/event') return;
+    event.preventDefault();
+    var field = form.querySelector('input[name=event]');
+    var marker = field ? field.value : '';
+    var submitter = event.submitter || form.querySelector('button[id]');
+    if (!marker && submitter) marker = submitter.id;
+    send(marker, 'click');
+  });
+
+  document.addEventListener('click', function (event) {
+    var node = event.target;
+    while (node && node !== document) {
+      if (node.id && node.id.charAt(0) === '@') {
+        var form = node.closest ? node.closest('form') : null;
+        if (!form || form.getAttribute('action') !== '/event') {
+          event.preventDefault();
+          send(node.id, 'click');
+        }
+        return;
+      }
+      node = node.parentNode;
+    }
+  });
+
+  host.apply = apply;
+  window.RupaDOM = host;
+  window.rupaScript = window.rupaScript || function (name, message) {
+    if (name === 'alert') window.alert(message);
+  };
+})();
+"
+}

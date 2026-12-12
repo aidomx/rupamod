@@ -1,5 +1,6 @@
 import strings, json from rupa
 import resources from ./resources
+import dom from rupa.dom
 import render as renderNative, renderAll as renderAllNative, renderDocument as renderDocumentNative, renderHtml as renderHtmlNative from rupa.rpx
 
 /* Render engine — sekarang diimplementasikan native (C) di rupa.rpx.
@@ -65,9 +66,33 @@ pub renderAll(el, slots) {
   return renderAllNative(el, withMeta(slots))
 }
 
-/* Seperti renderAll, tetapi menambahkan doctype HTML5 di depan. */
+/* Script jembatan DOM disisipkan otomatis ke dokumen yang punya handler
+ * marker (`@onclick:abc`), jadi aplikasi tidak perlu menulis tag <script>
+ * atau menyajikan /dom.js sendiri. Cukup render dokumennya.
+ *
+ * Yang disisipkan adalah seluruh runtime browser (`dom.browserSource()`):
+ * listener klik menangkap elemen ber-id `@...`, mengirim event ke server,
+ * lalu menerapkan patch teks. Guard `RupaDOM` mencegah sisip ganda saat
+ * dokumen dibangun dari beberapa render.
+ */
+withRuntime(html) {
+  if type(html) != "string": return html
+  if !html.contains("id=\"@") { return html }
+  if html.contains("window.RupaDOM") { return html }
+  if len(dom.handlers()) == 0 { return html }
+
+  script = "<script>" + dom.browserSource() + "</script>"
+  k = html.indexOf("</body>")
+  if k >= 0 {
+    return html.slice(0, k) + script + html.slice(k, html.length)
+  }
+  return html + script
+}
+
+/* Seperti renderAll, tetapi menambahkan doctype HTML5 di depan. Runtime
+ * event marker ikut disisipkan bila dokumen memuat marker tersebut. */
 pub renderDocument(el, slots) {
-  return renderDocumentNative(el, withMeta(slots))
+  return withRuntime(renderDocumentNative(el, withMeta(slots)))
 }
 
 /* Render potongan HTML langsung (tanpa file .rpx) — satu jalur sintaks
