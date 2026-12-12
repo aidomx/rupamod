@@ -1,4 +1,4 @@
-import strings, json from rupa
+import strings from rupa
 import resources from ./resources
 import dom from rupa.dom
 import render as renderNative, renderAll as renderAllNative, renderDocument as renderDocumentNative, renderHtml as renderHtmlNative from rupa.rpx
@@ -24,26 +24,11 @@ import render as renderNative, renderAll as renderAllNative, renderDocument as r
  */
 
 /* Slot `meta` diisi otomatis dari res/meta.rpx (resources.meta), kecuali
- * pemanggil sudah menyediakannya sendiri. */
-hasKey(obj, name) {
-  keys = json.keys(obj)
-  i = 0
-  while i < keys.length {
-    if keys[i] == name { return true }
-    i = i + 1
-  }
-  return false
-}
-
-withMeta(slots) {
-  if type(slots) != "object" {
-    slots = new Object()
-  }
-  if hasKey(slots, "meta") {
-    return slots
-  }
-  return json.merge(slots, { meta: resources.meta })
-}
+ * pemanggil sudah menyediakannya sendiri. Nilai cadangan diberikan ke
+ * native sebagai argumen ketiga: engine hanya membacanya bila slot utama
+ * tidak punya nilai, jadi tidak ada `json.merge`/salin objek per render.
+ * Objek ini dibuat sekali saat modul dimuat. */
+metaSlots = { meta: resources.meta }
 
 /* Ganti body elemen dengan konten baru → html penuh siap pakai. */
 pub render(el, content) {
@@ -63,7 +48,7 @@ pub render(el, content) {
  * dokumen lengkap dengan doctype.
  */
 pub renderAll(el, slots) {
-  return renderAllNative(el, withMeta(slots))
+  return renderAllNative(el, slots, metaSlots)
 }
 
 /* Script jembatan DOM disisipkan otomatis ke dokumen yang punya handler
@@ -92,14 +77,20 @@ withRuntime(html) {
 /* Seperti renderAll, tetapi menambahkan doctype HTML5 di depan. Runtime
  * event marker ikut disisipkan bila dokumen memuat marker tersebut. */
 pub renderDocument(el, slots) {
-  return withRuntime(renderDocumentNative(el, withMeta(slots)))
+  return withRuntime(renderDocumentNative(el, slots, metaSlots))
 }
 
 /* Render potongan HTML langsung (tanpa file .rpx) — satu jalur sintaks
  * yang sama dengan renderAll; berguna untuk komponen string dan test.
  * `@image#nama` pada atribut src ikut diterjemahkan ke /images/nama. */
 pub renderHtml(source, slots) {
-  src = strings.replaceAll(source, "src=\"@image#", "src=\"/images/")
-  src = strings.replaceAll(src, "src='@image#", "src='/images/")
-  return renderHtmlNative(src, withMeta(slots))
+  /* Mayoritas template tidak memuat @image#; satu `contains` (tanpa
+   * alokasi) menghindari dua `replaceAll` yang menyalin seluruh sumber
+   * pada setiap render. */
+  src = source
+  if strings.contains(src, "@image#") {
+    src = strings.replaceAll(src, "src=\"@image#", "src=\"/images/")
+    src = strings.replaceAll(src, "src='@image#", "src='/images/")
+  }
+  return renderHtmlNative(src, slots, metaSlots)
 }
