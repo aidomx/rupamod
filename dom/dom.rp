@@ -6,6 +6,11 @@
  * sehingga kode aplikasi tetap ditulis dengan Rupa dan tidak perlu
  * mengetahui apakah target-nya JS, WASM, atau lingkungan uji.
  *
+ * Di server, adapter host sudah terpasang otomatis: teks binding dicatat
+ * per marker dan dibaca lewat `dom.slot("@nama")`, jadi aplikasi tidak
+ * perlu menulis file host sendiri. `install()` tetap tersedia untuk host
+ * kustom atau pengujian.
+ *
  * Kontrak host (semua fungsi wajib ada kecuali `hydrate`):
  *
  *   query(selector)              -> node | null
@@ -42,11 +47,43 @@ import effect from rupa.reactive
 import strings from rupa
 import json from rupa
 
+/* State adapter server-side bawaan. `alert` hanya sekali pakai: diambil
+ * oleh takeAlert() lalu dikosongkan. */
+serverState = { alert: "" }
+
+/* `[id="@count"]` → `@count`; selector lain dipakai apa adanya. */
+nodeFor(selector) {
+  if type(selector) != "string": return selector
+  if selector.startsWith("[id=\"@") {
+    return selector.slice(5, selector.length - 2)
+  }
+  return selector
+}
+
+/* Adapter server-side bawaan rupa.dom. Di server tidak ada DOM, jadi
+ * operasi teks cukup dicatat oleh `text()` (recordText) dan dibaca lewat
+ * `slot()`. Atribut/class/event tidak punya efek; alert disimpan untuk
+ * render berikutnya. Adapter ini terpasang otomatis, jadi aplikasi tidak
+ * perlu menulis host.rp sendiri. */
+serverHost = {
+  query: (selector) => nodeFor(selector),
+  text: (node, value) => null,
+  attr: (node, name, value) => null,
+  on: (node, event, handler) => null,
+  addClass: (node, name) => null,
+  removeClass: (node, name) => null,
+  toggleClass: (node, name, force) => null,
+  alert: (message) => {
+    serverState.alert = message
+  },
+  hydrate: () => null
+}
+
 /* Host aktif. Disimpan di field object karena assignment variabel di
  * dalam fungsi membuat local scope (lihat rupamod/reactive/reactive.rp).
- * `texts` menyimpan tulisan terakhir per marker untuk patch tanpa reload;
+ * `texts` menyimpan tulisan terakhir per marker untuk patch dan slot;
  * `scripts` antrean script yang diminta handler (mis. alert). */
-runtime = { host: null, texts: [], scripts: [] }
+runtime = { host: serverHost, texts: [], scripts: [] }
 
 /* Salin array + satu item (array Rupa tidak punya push yang memutasi). */
 append(items, item) {
@@ -58,7 +95,8 @@ append(items, item) {
   return out
 }
 
-/* Pasang host. `install(null)` melepas host yang sedang aktif. */
+/* Pasang host kustom (mis. host palsu di tes). Adapter server-side sudah
+ * terpasang otomatis saat modul dimuat; `install(null)` melepasnya. */
 pub install(adapter) {
   runtime.host = adapter
   return adapter
@@ -128,6 +166,22 @@ recordText(target, value) {
   return null
 }
 
+/* Baca slot teks terakhir untuk marker, mis.:
+ *
+ *   dom.text("@count", "3")
+ *   dom.slot("@count")   // "3"
+ *
+ * "count" dan "@count" sama-sama diterima. String kosong dikembalikan bila
+ * slot belum pernah diisi. Di server, slot inilah yang dipakai untuk
+ * merender nilai binding ke template. */
+pub slot(target) {
+  marker = markerOf(target)
+  for item in runtime.texts {
+    if item.marker == marker: return item.text
+  }
+  return ""
+}
+
 /* Set textContent node. Nilai null menjadi string kosong. */
 pub text(target, value) {
   valueText = asText(value)
@@ -193,6 +247,14 @@ pub alert(message) {
   if adapter == null: return null
   adapter.alert(asText(message))
   return null
+}
+
+/* Alert server-side disimpan sekali pakai. Ambil lalu kosongkan, sehingga
+ * render berikutnya tidak menampilkannya lagi. */
+pub takeAlert() {
+  message = serverState.alert
+  serverState.alert = ""
+  return message
 }
 
 /*
