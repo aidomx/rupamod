@@ -940,6 +940,98 @@ findLayoutShorthand(text) {
   return [-1, -1]
 }
 
+/* --- favicon="…" pada <Layout/> ---------------------------------------
+ *
+ * Nilai favicon boleh berupa URL biasa, data URI, atau pasangan atribut
+ * `key:value` dipisah koma:
+ *
+ *   favicon="/favicon.ico"
+ *   favicon="data:image/svg+xml,…"
+ *   favicon="href:data:image/svg+xml,…,"          // koma data URI utuh
+ *   favicon="rel:icon, type:image/png, href:/icon.png"
+ *
+ * Hasilnya satu tag <link> di <head>. Koma di dalam data URI BUKAN
+ * pemisah: pemisah hanya koma yang diikuti `nama-atribut:` yang dikenal.
+ */
+
+faviconAttrName(name) {
+  n = strings.lower(name.trim())
+  return n == "rel" || n == "href" || n == "type" || n == "sizes" ||
+    n == "media" || n == "as" || n == "hreflang" || n == "crossorigin" ||
+    n == "color" || n == "title"
+}
+
+faviconEscape(value) {
+  out = strings.replaceAll(value, "&", "&amp;")
+  out = strings.replaceAll(out, "\"", "&quot;")
+  out = strings.replaceAll(out, "<", "&lt;")
+  out = strings.replaceAll(out, ">", "&gt;")
+  return out
+}
+
+faviconPairEnd(text, from) {
+  i = from
+  while i < text.length {
+    if text[i] == "," {
+      j = i + 1
+      while j < text.length && isLayoutSpace(text[j]) { j = j + 1 }
+      k = j
+      while k < text.length && text[k] != ":" && text[k] != "," &&
+            !isLayoutSpace(text[k]) {
+        k = k + 1
+      }
+      if k > j && k < text.length && text[k] == ":" &&
+         faviconAttrName(text.slice(j, k)) {
+        return i
+      }
+    }
+    i = i + 1
+  }
+  return -1
+}
+
+faviconLink(raw) {
+  text = unquoteLayout(raw).trim()
+  if text == "" { return "" }
+  if text.startsWith("<") { return text + "\n" }
+
+  lower = strings.lower(text)
+  plain = lower.startsWith("http://") || lower.startsWith("https://") ||
+    lower.startsWith("data:") || text.startsWith("/") || text.startsWith("./") ||
+    text.startsWith("../") || text.indexOf(":") < 0
+  if plain {
+    return "<link rel=\"icon\" href=\"" + faviconEscape(text) + "\">\n"
+  }
+
+  attrs = ""
+  hasRel = false
+  count = 0
+  rest = text
+  while rest.length > 0 {
+    colon = rest.indexOf(":")
+    if colon <= 0 { break }
+    key = rest.slice(0, colon).trim()
+    if !faviconAttrName(key) { break }
+    end = faviconPairEnd(rest, colon + 1)
+    value = ""
+    if end < 0 {
+      value = rest.slice(colon + 1, rest.length).trim()
+      rest = ""
+    } else {
+      value = rest.slice(colon + 1, end).trim()
+      rest = rest.slice(end + 1, rest.length)
+    }
+    if key == "rel" { hasRel = true }
+    attrs = attrs + " " + strings.lower(key) + "=\"" + faviconEscape(value) + "\""
+    count = count + 1
+  }
+  if count == 0 {
+    return "<link rel=\"icon\" href=\"" + faviconEscape(text) + "\">\n"
+  }
+  if !hasRel { attrs = " rel=\"icon\"" + attrs }
+  return "<link" + attrs + ">\n"
+}
+
 expandLayoutTag(tag, base) {
   attrs = parseLayoutAttrs(tag)
   keys = layoutKeys(attrs)
@@ -951,7 +1043,8 @@ expandLayoutTag(tag, base) {
     value = attrs.get(key)
     if key == "id" {
       idValue = value
-    } else if key != "components" && key != "styles" && key != "meta" && key != "title" {
+    } else if key != "components" && key != "styles" && key != "meta" &&
+              key != "title" && key != "favicon" {
       htmlAttrs = htmlAttrs + " " + key + "=\"" + value + "\""
     }
     i = i + 1
@@ -969,6 +1062,9 @@ expandLayoutTag(tag, base) {
   }
   if attrs.has("styles") {
     head = head + layoutImportList(attrs.get("styles"), base, "style")
+  }
+  if attrs.has("favicon") {
+    head = head + faviconLink(attrs.get("favicon"))
   }
   if attrs.has("title") {
     head = head + "<title>" + attrs.get("title") + "</title>\n"

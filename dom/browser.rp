@@ -21,6 +21,23 @@ pub browserSource() {
   'use strict';
   if (window.RupaDOM) return;
 
+  function targets() {
+    return window.__rupaTargets || [];
+  }
+
+  function matchTarget(node, eventName) {
+    if (!node || node.nodeType !== 1 || typeof node.matches !== 'function') return null;
+    var list = targets();
+    for (var i = 0; i < list.length; i++) {
+      var item = list[i];
+      if (!item || item.event !== eventName) continue;
+      try {
+        if (node.matches(item.selector)) return item;
+      } catch (err) { /* selector tidak valid: abaikan */ }
+    }
+    return null;
+  }
+
   var host = {
     query: function (selector) {
       return document.querySelector(selector);
@@ -103,13 +120,34 @@ pub browserSource() {
     event.preventDefault();
     var field = form.querySelector('input[name=event]');
     var marker = field ? field.value : '';
-    var submitter = event.submitter || form.querySelector('button[id]');
-    if (!marker && submitter) marker = submitter.id;
+    var submitter = event.submitter || form.querySelector('button');
+    if (!marker && submitter) {
+      var hit = matchTarget(submitter, 'click');
+      if (hit) marker = hit.target;
+      else if (submitter.id) marker = submitter.id;
+    }
     send(marker, 'click');
   });
 
   document.addEventListener('click', function (event) {
     var node = event.target;
+    while (node && node !== document) {
+      if (node.nodeType === 1) {
+        var hit = matchTarget(node, 'click');
+        if (hit) {
+          var hitForm = node.closest ? node.closest('form') : null;
+          if (!hitForm || hitForm.getAttribute('action') !== '/event') {
+            event.preventDefault();
+            send(hit.target, 'click');
+          }
+          return;
+        }
+      }
+      node = node.parentNode;
+    }
+    // Kompatibilitas: elemen dengan id berawalan @ tetap bisa diklik
+    // tanpa metadata (`@onclick:abc` lama).
+    node = event.target;
     while (node && node !== document) {
       if (node.id && node.id.charAt(0) === '@') {
         var form = node.closest ? node.closest('form') : null;

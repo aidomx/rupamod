@@ -54,7 +54,7 @@ serverState = { alert: "" }
 /* `[id="@count"]` → `@count`; selector lain dipakai apa adanya. */
 nodeFor(selector) {
   if type(selector) != "string": return selector
-  if selector.startsWith("[id=\"@") {
+  if selector.startsWith("[id=\"@") && selector.endsWith("]") {
     return selector.slice(5, selector.length - 2)
   }
   return selector
@@ -117,6 +117,64 @@ toSelector(target) {
   if type(target) != "string": return target
   if target.startsWith("@"): return "[id=\"" + target + "\"]"
   return target
+}
+
+/* Selector untuk target lama tanpa kutip:
+ *
+ *   abc        -> [id="@abc"]
+ *   abc.class  -> [id="@abc"].class
+ *   @abc       -> [id="@abc"]
+ *
+ * Target yang sudah berbentuk selector CSS (diawali `.`/`#`/`[`) tidak
+ * lewat sini — lihat handlerSelector/targetCandidates. */
+legacySelector(target) {
+  if type(target) != "string": return ""
+  if target == "": return ""
+  if target.startsWith("@"): return "[id=\"" + target + "\"]"
+  dot = target.indexOf(".")
+  if dot > 0 {
+    return "[id=\"@" + target.slice(0, dot) + "\"]" +
+      target.slice(dot, target.length)
+  }
+  return "[id=\"@" + target + "\"]"
+}
+
+/* Selector elemen untuk satu entry `_events()`. Target berkutip
+ * (`@onclick: ".abc"`) adalah selector CSS apa adanya; target lama tetap
+ * dipetakan ke id marker. */
+handlerSelector(item) {
+  if type(item) != "object": return ""
+  target = item.marker
+  if type(target) != "string" || target == "": return ""
+  if item.css == true || target.startsWith(".") || target.startsWith("#") ||
+     target.startsWith("[") || target.startsWith("*") {
+    if target.startsWith("@"): return "[id=\"" + target + "\"]"
+    return target
+  }
+  return legacySelector(target)
+}
+
+/* Kandidat selector saat dispatch dipanggil dengan target dari browser
+ * atau route /event. Target lama menerima dua kemungkinan: selector id
+ * dan selector CSS mentah (mis. `abc.class`). */
+targetCandidates(target) {
+  out = []
+  if type(target) != "string" || target == "": return out
+  if target.startsWith("@") {
+    out.push("[id=\"" + target + "\"]")
+    return out
+  }
+  if target.startsWith(".") || target.startsWith("#") || target.startsWith("[") ||
+     target.startsWith("*") || target.contains(" ") || target.contains(">") ||
+     target.contains("+") || target.contains("~") || target.contains(":") ||
+     target.contains(",") {
+    out.push(target)
+    return out
+  }
+  selector = legacySelector(target)
+  if selector != "" { out.push(selector) }
+  if selector != target { out.push(target) }
+  return out
 }
 
 /* Nilai non-string dinormalisasi agar aman dikirim ke host. */
@@ -332,31 +390,65 @@ markerOf(target) {
 /*
  * Handler yang dideklarasikan lewat marker `@event:target` di sumber Rupa:
  *
- *   @onclick:abc
+ *   @onclick:abc          // marker id lama: id="@abc"
  *   handleClick(e: Event) { ... }
  *
- * Mengembalikan array { marker, event, handler }. Marker target ditulis
- * tanpa `@` dan merujuk elemen view `id="@target"`.
+ *   @onclick: ".abc"      // selector CSS bebas
+ *   handleCard(e: Event) { ... }
+ *
+ * Mengembalikan array { marker, event, css, handler }. `marker` adalah
+ * target apa adanya; `css` true berarti marker adalah selector CSS murni.
  */
 pub handlers() {
   return _events()
+}
+
+/* Metadata ringan untuk runtime browser:
+ * [{ target, selector, event }] — tanpa function handler, jadi aman
+ * diserialisasi JSON. Browser mencocokkan klik dengan `selector`, lalu
+ * mengirim `target` kembali ke server. */
+pub eventTargets() {
+  out = []
+  for item in _events() {
+    selector = handlerSelector(item)
+    if selector != "" {
+      out.push({ target: item.marker, selector: selector, event: item.event })
+    }
+  }
+  return out
+}
+
+pub eventTargetsJson() {
+  return strings.replaceAll(json.stringify(eventTargets()), "</", "<\\/")
 }
 
 /*
  * Jalankan handler marker untuk satu event, mis. dari route server:
  *
  *   dom.dispatch("@abc", "click", { type: "click" })
+ *   dom.dispatch(".card", "click", { type: "click" })
  *
- * Pencocokan memakai marker ternormalisasi, jadi "abc" dan "@abc" sama.
+ * Pencocokan memakai selector ternormalisasi, jadi "abc" dan "@abc" sama,
+ * dan target `abc.class` cocok dengan handler `@onclick:abc.class`.
  * Mengembalikan jumlah handler yang dipanggil.
  */
 pub dispatch(target, event, payload) {
-  wanted = markerOf(target)
+  candidates = targetCandidates(target)
+  if len(candidates) == 0: return 0
   called = 0
   for item in _events() {
-    if markerOf(item.marker) == wanted and item.event == event {
-      item.handler(payload)
-      called = called + 1
+    if item.event == event {
+      selector = handlerSelector(item)
+      hit = false
+      for candidate in candidates {
+        if candidate == selector {
+          hit = true
+        }
+      }
+      if hit {
+        item.handler(payload)
+        called = called + 1
+      }
     }
   }
   return called
@@ -376,9 +468,12 @@ pub hydrate() {
     adapter.hydrate()
   }
   for item in _events() {
-    node = resolve(markerOf(item.marker))
-    if node != null {
-      adapter.on(node, item.event, item.handler)
+    selector = handlerSelector(item)
+    if selector != "" {
+      node = adapter.query(selector)
+      if node != null {
+        adapter.on(node, item.event, item.handler)
+      }
     }
   }
   return true

@@ -52,21 +52,23 @@ pub renderAll(el, slots) {
 }
 
 /* Script jembatan DOM disisipkan otomatis ke dokumen yang punya handler
- * marker (`@onclick:abc`), jadi aplikasi tidak perlu menulis tag <script>
- * atau menyajikan /dom.js sendiri. Cukup render dokumennya.
+ * marker (`@onclick:abc` / `@onclick: ".abc"`), jadi aplikasi tidak perlu
+ * menulis tag <script> atau menyajikan /dom.js sendiri. Cukup render
+ * dokumennya.
  *
- * Yang disisipkan adalah seluruh runtime browser (`dom.browserSource()`):
- * listener klik menangkap elemen ber-id `@...`, mengirim event ke server,
- * lalu menerapkan patch teks. Guard `RupaDOM` mencegah sisip ganda saat
- * dokumen dibangun dari beberapa render.
+ * Yang disisipkan adalah metadata target + seluruh runtime browser
+ * (`dom.browserSource()`): listener klik mencocokkan selector target,
+ * mengirim event ke server, lalu menerapkan patch teks. Guard `RupaDOM`
+ * mencegah sisip ganda saat dokumen dibangun dari beberapa render.
  */
 withRuntime(html) {
   if type(html) != "string": return html
-  if !html.contains("id=\"@") { return html }
   if html.contains("window.RupaDOM") { return html }
   if len(dom.handlers()) == 0 { return html }
 
-  script = "<script>" + dom.browserSource() + "</script>"
+  targets = dom.eventTargetsJson()
+  script = "<script>window.__rupaTargets=" + targets + ";" +
+    dom.browserSource() + "</script>"
   k = html.indexOf("</body>")
   if k >= 0 {
     return html.slice(0, k) + script + html.slice(k, html.length)
