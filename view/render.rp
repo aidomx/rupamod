@@ -61,14 +61,29 @@ pub renderAll(el, slots) {
  * mengirim event ke server, lalu menerapkan patch teks. Guard `RupaDOM`
  * mencegah sisip ganda saat dokumen dibangun dari beberapa render.
  */
+/* Cache tag <script> hasil rakitan (metadata target + runtime JS).
+ * Handler dan browserSource tidak berubah antar-render, jadi string besar
+ * cukup dibuat sekali; yang dicek hanya apakah daftar target berubah
+ * (mis. saat hot reload menambah/menghapus handler). */
+scriptCache = { targets: "", script: "" }
+
 withRuntime(html) {
   if type(html) != "string": return html
   if html.contains("window.RupaDOM") { return html }
   if len(dom.handlers()) == 0 { return html }
 
   targets = dom.eventTargetsJson()
-  script = "<script>window.__rupaTargets=" + targets + ";" +
-    dom.browserSource() + "</script>"
+  script = scriptCache.script
+  if script == "" || scriptCache.targets != targets {
+    /* Runtime JS dilayani terpisah di /__rupa/dom.js dengan URL berversi
+     * hash + Cache-Control immutable, jadi browser tidak mengunduhnya ulang
+     * tiap halaman. Hanya metadata target yang tetap inline. */
+    version = _runtimeScript(dom.browserSource())
+    script = "<script>window.__rupaTargets=" + targets + ";</script>" +
+      "<script src=\"/__rupa/dom.js?v=" + version + "\" defer></script>"
+    scriptCache.targets = targets
+    scriptCache.script = script
+  }
   k = html.indexOf("</body>")
   if k >= 0 {
     return html.slice(0, k) + script + html.slice(k, html.length)
@@ -76,10 +91,22 @@ withRuntime(html) {
   return html + script
 }
 
+/* Sisipkan tag <script> sisa antrean (log printlog(), dom.script) sebelum
+ * </body> bila aplikasi belum menaruhnya di template. */
+appendScripts(html, scripts) {
+  if scripts == "" { return html }
+  k = html.indexOf("</body>")
+  if k >= 0 {
+    return html.slice(0, k) + scripts + html.slice(k, html.length)
+  }
+  return html + scripts
+}
+
 /* Seperti renderAll, tetapi menambahkan doctype HTML5 di depan. Runtime
  * event marker ikut disisipkan bila dokumen memuat marker tersebut. */
 pub renderDocument(el, slots) {
-  return withRuntime(renderDocumentNative(el, slots, metaSlots))
+  html = withRuntime(renderDocumentNative(el, slots, metaSlots))
+  return appendScripts(html, dom.renderScripts())
 }
 
 /* Render potongan HTML langsung (tanpa file .rpx) — satu jalur sintaks

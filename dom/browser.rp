@@ -79,6 +79,10 @@ pub browserSource() {
       window.alert(item.message);
       return;
     }
+    if (item.name === 'log') {
+      console.log(item.message);
+      return;
+    }
     if (typeof window.rupaScript === 'function') {
       window.rupaScript(item.name, item.message);
     }
@@ -91,14 +95,38 @@ pub browserSource() {
       var node = document.getElementById(patches[i].marker);
       if (node) node.textContent = patches[i].text;
     }
+    var htmlPatches = payload.html || [];
+    for (var h = 0; h < htmlPatches.length; h++) {
+      var target = document.getElementById(htmlPatches[h].marker);
+      if (target) target.outerHTML = htmlPatches[h].html;
+    }
     var scripts = payload.scripts || [];
     for (var j = 0; j < scripts.length; j++) run(scripts[j]);
   }
 
-  function send(marker, eventName) {
+  function fieldPairs(form) {
+    var out = [];
+    if (!form || !form.querySelectorAll) return out;
+    var fields = form.querySelectorAll('input, textarea, select');
+    for (var i = 0; i < fields.length; i++) {
+      var el = fields[i];
+      if (!el.name || el.name === 'event' || el.disabled) continue;
+      if ((el.type === 'checkbox' || el.type === 'radio') && !el.checked) continue;
+      out.push([el.name, el.value]);
+    }
+    return out;
+  }
+
+  function send(endpoint, marker, eventName, extra, done) {
     var body = 'event=' + encodeURIComponent(marker) +
                '&type=' + encodeURIComponent(eventName || 'click');
-    fetch('/event', {
+    if (extra) {
+      for (var i = 0; i < extra.length; i++) {
+        body += '&' + encodeURIComponent(extra[i][0]) + '=' +
+                encodeURIComponent(extra[i][1]);
+      }
+    }
+    fetch(endpoint || '/event', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
@@ -109,16 +137,23 @@ pub browserSource() {
     }).then(function (res) {
       if (!res.ok) throw new Error('event failed');
       return res.json();
-    }).then(apply).catch(function () {
+    }).then(function (payload) {
+      apply(payload);
+      if (done) done();
+    }).catch(function () {
       window.location.reload();
     });
   }
 
   document.addEventListener('submit', function (event) {
     var form = event.target;
-    if (!form || form.getAttribute('action') !== '/event') return;
-    event.preventDefault();
+    if (!form) return;
+    var action = form.getAttribute('action') || '';
+    var method = (form.getAttribute('method') || 'get').toLowerCase();
+    if (!action || method !== 'post') return;
     var field = form.querySelector('input[name=event]');
+    if (!field && action !== '/event') return;
+    event.preventDefault();
     var marker = field ? field.value : '';
     var submitter = event.submitter || form.querySelector('button');
     if (!marker && submitter) {
@@ -126,36 +161,27 @@ pub browserSource() {
       if (hit) marker = hit.target;
       else if (submitter.id) marker = submitter.id;
     }
-    send(marker, 'click');
+    send(action, marker, 'click', fieldPairs(form), function () {
+      if (form.reset) form.reset();
+    });
   });
 
   document.addEventListener('click', function (event) {
+    // Hanya target yang terdaftar di __rupaTargets yang dikirim sebagai
+    // event click. Marker id (@list, @item-1, ...) BUKAN tombol klik:
+    // jangan kirim event hanya karena elemen punya id berawalan @.
     var node = event.target;
     while (node && node !== document) {
       if (node.nodeType === 1) {
         var hit = matchTarget(node, 'click');
         if (hit) {
           var hitForm = node.closest ? node.closest('form') : null;
-          if (!hitForm || hitForm.getAttribute('action') !== '/event') {
+          if (!hitForm || !hitForm.getAttribute('action')) {
             event.preventDefault();
-            send(hit.target, 'click');
+            send('/event', hit.target, 'click');
           }
           return;
         }
-      }
-      node = node.parentNode;
-    }
-    // Kompatibilitas: elemen dengan id berawalan @ tetap bisa diklik
-    // tanpa metadata (`@onclick:abc` lama).
-    node = event.target;
-    while (node && node !== document) {
-      if (node.id && node.id.charAt(0) === '@') {
-        var form = node.closest ? node.closest('form') : null;
-        if (!form || form.getAttribute('action') !== '/event') {
-          event.preventDefault();
-          send(node.id, 'click');
-        }
-        return;
       }
       node = node.parentNode;
     }
@@ -165,6 +191,7 @@ pub browserSource() {
   window.RupaDOM = host;
   window.rupaScript = window.rupaScript || function (name, message) {
     if (name === 'alert') window.alert(message);
+    else if (name === 'log') console.log(message);
   };
 })();
 "

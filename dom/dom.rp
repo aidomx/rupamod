@@ -83,7 +83,7 @@ serverHost = {
  * dalam fungsi membuat local scope (lihat rupamod/reactive/reactive.rp).
  * `texts` menyimpan tulisan terakhir per marker untuk patch dan slot;
  * `scripts` antrean script yang diminta handler (mis. alert). */
-runtime = { host: serverHost, texts: [], scripts: [] }
+runtime = { host: serverHost, texts: [], htmls: [], scripts: [] }
 
 /* Salin array + satu item (array Rupa tidak punya push yang memutasi). */
 append(items, item) {
@@ -332,8 +332,12 @@ pub script(name, message) {
   return null
 }
 
-/* Ambil (dan kosongkan) antrean script. */
+/* Ambil (dan kosongkan) antrean script. Log dari printlog() ikut
+ * dimasukkan sebagai script `log` agar browser menjalankan console.log. */
 pub takeScripts() {
+  for message in _takeLogs() {
+    runtime.scripts = append(runtime.scripts, { name: "log", message: asText(message) })
+  }
   queued = runtime.scripts
   runtime.scripts = []
   return queued
@@ -350,12 +354,35 @@ pub renderScripts() {
   for item in takeScripts() {
     if item.name == "alert" {
       out = out + "<script>alert(" + jsString(item.message) + ")</script>"
+    } else if item.name == "log" {
+      out = out + "<script>console.log(" + jsString(item.message) + ")</script>"
     } else {
       out = out + "<script>window.rupaScript(" + jsString(item.name) + ", " +
             jsString(item.message) + ")</script>"
     }
   }
   return out
+}
+
+/* Simpan HTML pengganti elemen per marker. Dipakai untuk daftar/komponen
+ * yang isinya berubah (mis. tambah/hapus item) tanpa render ulang halaman. */
+pub html(target, value) {
+  if type(target) != "string": return null
+  marker = markerOf(target)
+  valueText = asText(value)
+  for item in runtime.htmls {
+    if item.marker == marker {
+      item.html = valueText
+      return marker
+    }
+  }
+  runtime.htmls = append(runtime.htmls, { marker: marker, html: valueText })
+  return marker
+}
+
+/* Patch HTML terakhir per marker, mis. [{ marker: "@list", html: "<div…" }]. */
+pub patchesHtml() {
+  return runtime.htmls
 }
 
 /* Patch teks terakhir per marker, mis. [{ marker: "@count", text: "1" }]. */
@@ -376,8 +403,9 @@ pub patchesJson() {
  * Script ikut dikosongkan, jadi alert hanya dikirim sekali per event.
  */
 pub responseJson() {
-  return "{\"patches\":" + json.stringify(runtime.texts) + ",\"scripts\":" +
-         json.stringify(takeScripts()) + "}"
+  return "{\"patches\":" + json.stringify(runtime.texts) +
+         ",\"html\":" + json.stringify(runtime.htmls) +
+         ",\"scripts\":" + json.stringify(takeScripts()) + "}"
 }
 
 /* Normalisasi target marker: "abc" dan "@abc" sama-sama menjadi "@abc". */

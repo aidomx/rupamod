@@ -946,6 +946,7 @@ findLayoutShorthand(text) {
  * `key:value` dipisah koma:
  *
  *   favicon="/favicon.ico"
+ *   favicon="data:,"                              // favicon kosong
  *   favicon="data:image/svg+xml,…"
  *   favicon="href:data:image/svg+xml,…,"          // koma data URI utuh
  *   favicon="rel:icon, type:image/png, href:/icon.png"
