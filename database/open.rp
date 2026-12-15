@@ -8,6 +8,7 @@
 
 import dsn from ./dsn
 import driver from ./driver
+import sqlite from rupa
 
 // Nama database dari path: "/shop" -> "shop", "" -> ""
 dbName(path) {
@@ -46,7 +47,7 @@ openSqlite(u) {
   if len(file) == 0:
     return { ok: false, error: "sqlite requires a file path", dsn: u.raw }
 
-  return {
+  conn = {
     ok: true,
     driver: "sqlite",
     host: "",
@@ -56,6 +57,14 @@ openSqlite(u) {
     dsn: u.raw,
     status: "ready"
   }
+
+  // Method terikat ke file lewat receiver native: `c.exec(sql[, params])`,
+  // `c.query(sql[, params])`, `c.ping()`. Backend: bade/src/sqlite.c.
+  native = sqlite.connect(file)
+  conn.exec = native.exec
+  conn.query = native.query
+  conn.ping = native.ping
+  return conn
 }
 
 open(text) {
