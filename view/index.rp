@@ -6,6 +6,6 @@ export resources from ./resources -> {
   expandLayout: public,
   meta: public
 }
-export render, renderAll, renderDocument, renderHtml from ./render
+export render, renderAll, renderDocument, renderHydratable, addRids, renderHtml from ./render
 export style from ./style
 export meta from ./meta

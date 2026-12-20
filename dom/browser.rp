@@ -50,6 +50,11 @@ pub browserSource() {
       if (value === null) node.removeAttribute(name);
       else node.setAttribute(name, value);
     },
+    prop: function (node, name, value) {
+      if (!node) return;
+      if (typeof node[name] === 'boolean') node[name] = !!value;
+      else node[name] = value;
+    },
     on: function (node, event, handler) {
       if (!node) return;
       node.addEventListener(event, function (e) { handler(e); });

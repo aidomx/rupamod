@@ -27,7 +27,10 @@
 tracker = { current: null }
 
 /* Antrean effect yang menunggu dijalankan. */
-pending = { effects: [], running: false }
+pending = { effects: [], running: false, depth: 0 }
+
+/* Pemilik scope aktif (effect yang dibuat di dalamnya akan dibersihkan). */
+owner = { current: null }
 
 /* Penomoran node untuk perbandingan identitas. */
 ids = { next: 1 }
@@ -123,7 +126,8 @@ flush() {
   pending.running = false
 }
 
-/* Invalidasi + jadwalkan effect untuk sumber yang berubah. */
+/* Invalidasi + jadwalkan effect untuk sumber yang berubah.
+ * Saat berada di dalam `batch`, flush ditunda sampai batch selesai. */
 notify(source) {
   for child in source.subscribers {
     if child.invalidate != null {
@@ -132,7 +136,21 @@ notify(source) {
       enqueue(child)
     }
   }
-  flush()
+  if pending.depth == 0 { flush() }
+}
+
+/*
+ * batch(fn) → hasil fn
+ *
+ * Kumpulkan semua perubahan signal di dalam `fn`, lalu flush effect
+ * sekali di akhir. Batch bersarang didukung: flush hanya saat depth 0.
+ */
+pub batch(fn) {
+  pending.depth = pending.depth + 1
+  result = fn()
+  pending.depth = pending.depth - 1
+  if pending.depth == 0 { flush() }
+  return result
 }
 
 /*
@@ -210,26 +228,79 @@ pub computed(compute) {
  * berhenti berlangganan.
  */
 pub effect(fn) {
-  node = { id: newId(), sources: [], disposed: false, running: false, run: null }
+  node = {
+    id: newId(),
+    sources: [],
+    disposers: [],
+    disposed: false,
+    running: false,
+    run: null
+  }
 
   node.run = () => {
     if node.disposed: return
     if node.running: return
     node.running = true
+    /* Effect anak dari run sebelumnya dilepas dulu agar re-run tidak
+     * menumpuk subscription lama. */
+    for item in node.disposers {
+      item()
+    }
+    node.disposers = []
     previous = tracker.current
+    previousOwner = owner.current
     tracker.current = node
+    owner.current = node
     unsubscribe(node)
     fn()
+    owner.current = previousOwner
     tracker.current = previous
     node.running = false
   }
 
   dispose = () => {
+    if node.disposed: return
     node.disposed = true
     unsubscribe(node)
+    for item in node.disposers {
+      item()
+    }
+    node.disposers = []
+  }
+
+  if owner.current != null {
+    owner.current.disposers = append(owner.current.disposers, dispose)
   }
 
   node.run()
+  return dispose
+}
+
+/*
+ * scope(fn) → dispose()
+ *
+ * Jalankan `fn` dan miliki semua effect yang dibuat di dalamnya (termasuk
+ * dari scope bersarang lewat dispose masing-masing). Panggil `dispose()`
+ * untuk membersihkan semuanya sekaligus.
+ */
+pub scope(fn) {
+  node = { id: newId(), disposers: [], disposed: false }
+  previous = owner.current
+  owner.current = node
+  fn()
+  owner.current = previous
+
+  dispose = () => {
+    if node.disposed: return
+    node.disposed = true
+    for item in node.disposers {
+      item()
+    }
+    node.disposers = []
+  }
+  if previous != null {
+    previous.disposers = append(previous.disposers, dispose)
+  }
   return dispose
 }
 

@@ -527,3 +527,185 @@ pub bindClass(target, name, source) {
     toggleClass(target, name, truthy(source.get()))
   })
 }
+
+/* Set properti DOM (value/checked/...); fallback ke attr bila host tidak
+ * menyediakan `prop`. */
+pub prop(target, name, value) {
+  adapter = runtime.host
+  if adapter == null: return null
+  node = resolve(target)
+  if node == null: return null
+  if adapter.prop != null {
+    adapter.prop(node, name, value)
+  } else if adapter.attr != null {
+    adapter.attr(node, name, value)
+  }
+  return node
+}
+
+/* Ambil nilai dari event input/change (event DOM atau objek palsu). */
+eventValue(event) {
+  if type(event) == "object" {
+    if event.target != null && event.target.value != null {
+      return event.target.value
+    }
+    return event.value
+  }
+  return event
+}
+
+eventChecked(event) {
+  if type(event) == "object" {
+    if event.target != null && event.target.checked != null {
+      return truthy(event.target.checked)
+    }
+    return truthy(event.checked)
+  }
+  return truthy(event)
+}
+
+/* Two-way binding input/textarea/select: nilai signal -> properti value,
+ * input pengguna -> signal. Mengembalikan dispose(). */
+pub bindValue(target, source) {
+  on(target, "input", (event) => {
+    source.set(asText(eventValue(event)))
+  })
+  return effect(() => {
+    prop(target, "value", asText(source.get()))
+  })
+}
+
+/* Two-way binding checkbox: checked signal -> boolean, change -> signal. */
+pub bindChecked(target, source) {
+  on(target, "change", (event) => {
+    source.set(eventChecked(event))
+  })
+  return effect(() => {
+    prop(target, "checked", truthy(source.get()))
+  })
+}
+
+/* Posisi key di array; -1 bila tidak ada. */
+keyIndex(keys, key) {
+  i = 0
+  while i < keys.length {
+    if keys[i] == key { return i }
+    i = i + 1
+  }
+  return -1
+}
+
+/* LIS (longest increasing subsequence) pada array angka.
+ * Mengembalikan array boolean: marks[i] = true bila item i bagian LIS.
+ * O(n log n) memakai patience sorting + binary search. */
+pub lisMarks(values) {
+  n = values.length
+  marks = []
+  i = 0
+  while i < n {
+    marks.push(false)
+    i = i + 1
+  }
+  if n == 0: return marks
+  tails = []
+  tailAt = []
+  prev = []
+  i = 0
+  while i < n {
+    x = values[i]
+    lo = 0
+    hi = tails.length
+    while lo < hi {
+      span = hi - lo
+      mid = lo + (span - span % 2) / 2
+      if tails[mid] < x {
+        lo = mid + 1
+      } else {
+        hi = mid
+      }
+    }
+    if lo > 0 {
+      prev.push(tailAt[lo - 1])
+    } else {
+      prev.push(-1)
+    }
+    if lo == tails.length {
+      tails.push(x)
+      tailAt.push(i)
+    } else {
+      tails[lo] = x
+      tailAt[lo] = i
+    }
+    i = i + 1
+  }
+  pos = tailAt[tails.length - 1]
+  while pos >= 0 {
+    marks[pos] = true
+    pos = prev[pos]
+  }
+  return marks
+}
+
+reverseList(items) {
+  out = []
+  i = items.length - 1
+  while i >= 0 {
+    out.push(items[i])
+    i = i - 1
+  }
+  return out
+}
+
+/* Keyed diff dengan LIS: item yang bertahan di luar LIS cukup di-move.
+ * Hasil: { removes: [key], inserts: [{key, before}], moves: [{key, before}] }.
+ * `before` null berarti taruh di akhir. */
+pub keyedDiff(prevKeys, nextKeys) {
+  removes = []
+  i = 0
+  while i < prevKeys.length {
+    if keyIndex(nextKeys, prevKeys[i]) < 0 {
+      removes.push(prevKeys[i])
+    }
+    i = i + 1
+  }
+
+  oldPositions = []
+  survivors = []
+  i = 0
+  while i < nextKeys.length {
+    at = keyIndex(prevKeys, nextKeys[i])
+    if at >= 0 {
+      oldPositions.push(at)
+      survivors.push(nextKeys[i])
+    }
+    i = i + 1
+  }
+  marks = lisMarks(oldPositions)
+  stableKeys = []
+  i = 0
+  while i < survivors.length {
+    if marks[i] { stableKeys.push(survivors[i]) }
+    i = i + 1
+  }
+
+  inserts = []
+  moves = []
+  before = null
+  i = nextKeys.length - 1
+  while i >= 0 {
+    key = nextKeys[i]
+    if keyIndex(prevKeys, key) < 0 {
+      inserts.push({ key: key, before: before })
+    } else if keyIndex(stableKeys, key) < 0 {
+      moves.push({ key: key, before: before })
+    }
+    before = key
+    i = i - 1
+  }
+  return {
+    removes: removes,
+    inserts: reverseList(inserts),
+    moves: reverseList(moves)
+  }
+}
+
