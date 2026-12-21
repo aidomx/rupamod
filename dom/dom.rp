@@ -43,7 +43,7 @@
  * dari `effect`, jadi binding bisa dilepas saat komponen dibongkar.
  */
 
-import effect from rupa.reactive
+import effect, onCleanup from rupa.reactive
 import strings from rupa
 import json from rupa
 
@@ -70,6 +70,7 @@ serverHost = {
   text: (node, value) => null,
   attr: (node, name, value) => null,
   on: (node, event, handler) => null,
+  off: (node, event, handler) => null,
   addClass: (node, name) => null,
   removeClass: (node, name) => null,
   toggleClass: (node, name, force) => null,
@@ -269,6 +270,17 @@ pub on(target, event, handler) {
   node = resolve(target)
   if node == null: return null
   adapter.on(node, event, handler)
+  return node
+}
+
+/* Lepas event listener (bila host menyediakan `off`). */
+pub off(target, event, handler) {
+  adapter = runtime.host
+  if adapter == null: return null
+  if adapter.off == null: return null
+  node = resolve(target)
+  if node == null: return null
+  adapter.off(node, event, handler)
   return node
 }
 
@@ -565,24 +577,46 @@ eventChecked(event) {
 }
 
 /* Two-way binding input/textarea/select: nilai signal -> properti value,
- * input pengguna -> signal. Mengembalikan dispose(). */
+ * input pengguna -> signal. Mengembalikan dispose() yang juga melepas
+ * listener host (bila host menyediakan `off`). */
 pub bindValue(target, source) {
-  on(target, "input", (event) => {
+  handler = (event) => {
     source.set(asText(eventValue(event)))
-  })
-  return effect(() => {
+  }
+  on(target, "input", handler)
+  stop = effect(() => {
     prop(target, "value", asText(source.get()))
   })
+  done = { v: false }
+  dispose = () => {
+    if done.v: return
+    done.v = true
+    stop()
+    off(target, "input", handler)
+  }
+  onCleanup(dispose)
+  return dispose
 }
 
-/* Two-way binding checkbox: checked signal -> boolean, change -> signal. */
+/* Two-way binding checkbox: checked signal -> boolean, change -> signal.
+ * dispose() ikut melepas listener host bila ada `off`. */
 pub bindChecked(target, source) {
-  on(target, "change", (event) => {
+  handler = (event) => {
     source.set(eventChecked(event))
-  })
-  return effect(() => {
+  }
+  on(target, "change", handler)
+  stop = effect(() => {
     prop(target, "checked", truthy(source.get()))
   })
+  done = { v: false }
+  dispose = () => {
+    if done.v: return
+    done.v = true
+    stop()
+    off(target, "change", handler)
+  }
+  onCleanup(dispose)
+  return dispose
 }
 
 /* Posisi key di array; -1 bila tidak ada. */
@@ -648,11 +682,7 @@ pub lisMarks(values) {
 
 reverseList(items) {
   out = []
-  i = items.length - 1
-  while i >= 0 {
-    out.push(items[i])
-    i = i - 1
-  }
+  rev i = items.length - 1; i >= 0; i -= 1: out.push(items[i])
   return out
 }
 

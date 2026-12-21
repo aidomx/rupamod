@@ -277,6 +277,20 @@ pub effect(fn) {
 }
 
 /*
+ * onCleanup(fn) → fn
+ *
+ * Daftarkan fungsi pembersihan (listener host, timer, request, ...) ke
+ * owner aktif: effect atau scope. `fn` dipanggil saat effect pemilik
+ * dijalankan ulang atau owner di-dispose.
+ */
+pub onCleanup(fn) {
+  if owner.current != null {
+    owner.current.disposers = append(owner.current.disposers, fn)
+  }
+  return fn
+}
+
+/*
  * scope(fn) → dispose()
  *
  * Jalankan `fn` dan miliki semua effect yang dibuat di dalamnya (termasuk
