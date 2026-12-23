@@ -1,0 +1,128 @@
+// Adapter WASM untuk `rupa.dom`.
+//
+// Compiler WASM memilih file ini saat melihat `import dom from rupa.dom`
+// (atau named import dari rupa.dom). Isinya hanya memanggil builtin host
+// `dom*` yang sudah ada di bridge (runtime/web/host.js.template), jadi
+// modul tetap IR murni dan tidak menarik stdlib interpreter ke WASM.
+//
+// Target adalah DOM hasil SSR (elemen sudah ada). Selector `@nama`
+// diterjemahkan bridge menjadi `[id="@nama"]`.
+
+/* Cari elemen. Menerima selector CSS atau marker `@nama`. */
+pub query(target) {
+  return domQuery(target)
+}
+
+/* Set teks elemen yang dicari lewat selector. */
+pub text(target, value) {
+  node = domQuery(target)
+  domSetText(node, value)
+  return node
+}
+
+/* Set teks node yang sudah dipegang (hasil create/append). */
+pub textNode(node, value) {
+  domSetText(node, value)
+  return node
+}
+
+/* Set atau hapus (value null) atribut lewat selector. */
+pub attr(target, name, value) {
+  node = domQuery(target)
+  domSetAttr(node, name, value)
+  return node
+}
+
+/* Set atau hapus atribut pada node handle. */
+pub attrNode(node, name, value) {
+  domSetAttr(node, name, value)
+  return node
+}
+
+/* Set properti DOM (value/checked/disabled/hidden) lewat selector. */
+pub prop(target, name, value) {
+  node = domQuery(target)
+  domSetProp(node, name, value)
+  return node
+}
+
+/* Set properti DOM pada node handle. */
+pub propNode(node, name, value) {
+  domSetProp(node, name, value)
+  return node
+}
+
+/* Pasang listener event pada elemen yang dicari lewat selector. */
+pub on(target, event, handler) {
+  node = domQuery(target)
+  domOn(node, event, handler)
+  return node
+}
+
+/* Pasang listener event pada node handle (elemen hasil create). */
+pub onNode(node, event, handler) {
+  domOn(node, event, handler)
+  return node
+}
+
+/* Lepas listener event pada elemen yang dicari lewat selector. */
+pub off(target, event) {
+  node = domQuery(target)
+  domOff(node, event)
+  return node
+}
+
+/* Baca properti value input/select; null bila node tidak punya value. */
+pub value(target) {
+  return domValue(domQuery(target))
+}
+
+/* Buat elemen baru (belum ditempel). */
+pub create(tag) {
+  return domCreate(tag)
+}
+
+/* Buat text node baru. */
+pub createText(value) {
+  return domText(value)
+}
+
+/* Tambah child ke elemen yang dicari lewat selector. */
+pub append(target, child) {
+  parent = domQuery(target)
+  domAppend(parent, child)
+  return parent
+}
+
+/* Tambah child ke node handle. */
+pub appendNode(parent, child) {
+  domAppend(parent, child)
+  return parent
+}
+
+/* Hapus node handle dari DOM. */
+pub remove(node) {
+  domRemove(node)
+  return node
+}
+
+/* Kosongkan isi elemen (textContent = ""), termasuk child-nya. */
+pub clear(target) {
+  node = domQuery(target)
+  domSetText(node, "")
+  return node
+}
+
+/* Fokus ke elemen. */
+pub focus(target) {
+  node = domQuery(target)
+  domFocus(node)
+  return node
+}
+
+/* Tidak ada langkah hydrate khusus: DOM sudah dirender server dan
+ * elemen dicari lewat id marker. Disediakan agar API sama dengan
+ * rupamod/dom/dom.rp. */
+pub hydrate() {
+  return true
+}
