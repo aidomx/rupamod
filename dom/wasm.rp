@@ -8,6 +8,7 @@
 // Target adalah DOM hasil SSR (elemen sudah ada). Selector `@nama`
 // diterjemahkan bridge menjadi `[id="@nama"]`.
 
+
 /* Cari elemen. Menerima selector CSS atau marker `@nama`. */
 pub query(target) {
   return domQuery(target)
@@ -118,6 +119,199 @@ pub focus(target) {
   node = domQuery(target)
   domFocus(node)
   return node
+}
+
+/* Hapus node handle dari DOM. */
+pub removeNode(node) {
+  domRemove(node)
+  return node
+}
+
+/* Sisipkan node baru sebelum node `before`; `before` 0 = append. */
+pub insertNode(container, node, before) {
+  parent = domQuery(container)
+  domInsertBefore(parent, node, before)
+  return node
+}
+
+/* Pindahkan node yang sudah ada; `before` 0 = append. */
+pub moveNode(container, node, before) {
+  parent = domQuery(container)
+  domMove(parent, node, before)
+  return node
+}
+
+/* Keyed diff + LIS. Disalin dari keyed.rp karena adapter WASM tidak
+ * mendukung impor relatif; jaga keduanya tetap sama. */
+keyIndex(keys, key) {
+  i = 0
+  while i < keys.length {
+    if keys[i] == key { return i }
+    i = i + 1
+  }
+  return -1
+}
+
+pub lisMarks(values) {
+  n = values.length
+  marks = []
+  i = 0
+  while i < n {
+    marks.push(false)
+    i = i + 1
+  }
+  if n == 0: return marks
+  tails = []
+  tailAt = []
+  prev = []
+  i = 0
+  while i < n {
+    x = values[i]
+    lo = 0
+    hi = tails.length
+    while lo < hi {
+      span = hi - lo
+      mid = lo + (span - span % 2) / 2
+      if tails[mid] < x {
+        lo = mid + 1
+      } else {
+        hi = mid
+      }
+    }
+    if lo > 0 {
+      prev.push(tailAt[lo - 1])
+    } else {
+      prev.push(-1)
+    }
+    if lo == tails.length {
+      tails.push(x)
+      tailAt.push(i)
+    } else {
+      tails[lo] = x
+      tailAt[lo] = i
+    }
+    i = i + 1
+  }
+  pos = tailAt[tails.length - 1]
+  while pos >= 0 {
+    marks[pos] = true
+    pos = prev[pos]
+  }
+  return marks
+}
+
+reverseList(items) {
+  out = []
+  rev i = items.length - 1; i >= 0; i -= 1: out.push(items[i])
+  return out
+}
+
+pub keyedDiff(prevKeys, nextKeys) {
+  removes = []
+  i = 0
+  while i < prevKeys.length {
+    if keyIndex(nextKeys, prevKeys[i]) < 0 {
+      removes.push(prevKeys[i])
+    }
+    i = i + 1
+  }
+
+  oldPositions = []
+  survivors = []
+  i = 0
+  while i < nextKeys.length {
+    at = keyIndex(prevKeys, nextKeys[i])
+    if at >= 0 {
+      oldPositions.push(at)
+      survivors.push(nextKeys[i])
+    }
+    i = i + 1
+  }
+  marks = lisMarks(oldPositions)
+  stableKeys = []
+  i = 0
+  while i < survivors.length {
+    if marks[i] { stableKeys.push(survivors[i]) }
+    i = i + 1
+  }
+
+  inserts = []
+  moves = []
+  before = null
+  i = nextKeys.length - 1
+  while i >= 0 {
+    key = nextKeys[i]
+    if keyIndex(prevKeys, key) < 0 {
+      inserts.push({ key: key, before: before })
+    } else if keyIndex(stableKeys, key) < 0 {
+      moves.push({ key: key, before: before })
+    }
+    before = key
+    i = i - 1
+  }
+  return {
+    removes: removes,
+    inserts: reverseList(inserts),
+    moves: reverseList(moves)
+  }
+}
+
+/* Terapkan keyed diff langsung ke DOM: node bertahan dipakai ulang,
+ * node baru dibuat lewat createNode(key), sisanya dihapus/dipindah. */
+pub keyedApply(container, prevKeys, nextKeys, prevNodes, createNode) {
+  diff = keyedDiff(prevKeys, nextKeys)
+  print("diff ins=%s moves=%s rem=%s\n", toString(diff.inserts.length), toString(diff.moves.length), toString(diff.removes.length))
+
+  i = 0
+  while i < diff.removes.length {
+    at = keyIndex(prevKeys, diff.removes[i])
+    if at >= 0 && at < prevNodes.length {
+      domRemove(prevNodes[at])
+    }
+    i = i + 1
+  }
+
+  nodes = []
+  i = 0
+  while i < nextKeys.length {
+    at = keyIndex(prevKeys, nextKeys[i])
+    if at >= 0 && at < prevNodes.length {
+      nodes.push(prevNodes[at])
+    } else {
+      nodes.push(createNode(nextKeys[i]))
+    }
+    i = i + 1
+  }
+
+  parent = domQuery(container)
+
+  i = diff.inserts.length - 1
+  while i >= 0 {
+    op = diff.inserts[i]
+    at = keyIndex(nextKeys, op.key)
+    before = 0
+    if op.before != null {
+      atBefore = keyIndex(nextKeys, op.before)
+      if atBefore >= 0 { before = nodes[atBefore] }
+    }
+    if at >= 0 { domInsertBefore(parent, nodes[at], before) }
+    i = i - 1
+  }
+
+  i = diff.moves.length - 1
+  while i >= 0 {
+    op = diff.moves[i]
+    at = keyIndex(nextKeys, op.key)
+    before = 0
+    if op.before != null {
+      atBefore = keyIndex(nextKeys, op.before)
+      if atBefore >= 0 { before = nodes[atBefore] }
+    }
+    if at >= 0 { domMove(parent, nodes[at], before) }
+    i = i - 1
+  }
+
+  return nodes
 }
 
 /* Tidak ada langkah hydrate khusus: DOM sudah dirender server dan

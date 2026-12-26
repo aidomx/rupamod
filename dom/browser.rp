@@ -75,6 +75,18 @@ pub browserSource() {
       }
       node.__rupaHandlers = kept;
     },
+    remove: function (node) {
+      if (node && node.parentNode) node.parentNode.removeChild(node);
+    },
+    append: function (parent, node) {
+      if (parent && node) parent.appendChild(node);
+    },
+    insertBefore: function (parent, node, before) {
+      if (parent && node) parent.insertBefore(node, before || null);
+    },
+    move: function (parent, node, before) {
+      if (parent && node) parent.insertBefore(node, before || null);
+    },
     addClass: function (node, name) {
       if (node) node.classList.add(name);
     },

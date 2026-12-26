@@ -46,6 +46,7 @@
 import effect, onCleanup from rupa.reactive
 import strings from rupa
 import json from rupa
+import keyed from ./keyed
 
 /* State adapter server-side bawaan. `alert` hanya sekali pakai: diambil
  * oleh takeAlert() lalu dikosongkan. */
@@ -71,6 +72,9 @@ serverHost = {
   attr: (node, name, value) => null,
   on: (node, event, handler) => null,
   off: (node, event, handler) => null,
+  remove: (node) => null,
+  insertBefore: (parent, node, before) => null,
+  move: (parent, node, before) => null,
   addClass: (node, name) => null,
   removeClass: (node, name) => null,
   toggleClass: (node, name, force) => null,
@@ -620,123 +624,113 @@ pub bindChecked(target, source) {
   return dispose
 }
 
-/* Posisi key di array; -1 bila tidak ada. */
-keyIndex(keys, key) {
-  i = 0
-  while i < keys.length {
-    if keys[i] == key { return i }
-    i = i + 1
-  }
-  return -1
-}
-
-/* LIS (longest increasing subsequence) pada array angka.
- * Mengembalikan array boolean: marks[i] = true bila item i bagian LIS.
- * O(n log n) memakai patience sorting + binary search. */
+/* API publik tetap diekspor dari modul ini; algoritmenya di keyed.rp. */
 pub lisMarks(values) {
-  n = values.length
-  marks = []
-  i = 0
-  while i < n {
-    marks.push(false)
-    i = i + 1
-  }
-  if n == 0: return marks
-  tails = []
-  tailAt = []
-  prev = []
-  i = 0
-  while i < n {
-    x = values[i]
-    lo = 0
-    hi = tails.length
-    while lo < hi {
-      span = hi - lo
-      mid = lo + (span - span % 2) / 2
-      if tails[mid] < x {
-        lo = mid + 1
-      } else {
-        hi = mid
-      }
-    }
-    if lo > 0 {
-      prev.push(tailAt[lo - 1])
-    } else {
-      prev.push(-1)
-    }
-    if lo == tails.length {
-      tails.push(x)
-      tailAt.push(i)
-    } else {
-      tails[lo] = x
-      tailAt[lo] = i
-    }
-    i = i + 1
-  }
-  pos = tailAt[tails.length - 1]
-  while pos >= 0 {
-    marks[pos] = true
-    pos = prev[pos]
-  }
-  return marks
+  return keyed.lisMarks(values)
 }
 
-reverseList(items) {
-  out = []
-  rev i = items.length - 1; i >= 0; i -= 1: out.push(items[i])
-  return out
-}
-
-/* Keyed diff dengan LIS: item yang bertahan di luar LIS cukup di-move.
- * Hasil: { removes: [key], inserts: [{key, before}], moves: [{key, before}] }.
- * `before` null berarti taruh di akhir. */
 pub keyedDiff(prevKeys, nextKeys) {
-  removes = []
+  return keyed.keyedDiff(prevKeys, nextKeys)
+}
+
+/* Hapus satu node lewat adapter; no-op bila host tidak punya `remove`. */
+pub removeNode(node) {
+  if node == null: return node
+  adapter = runtime.host
+  if adapter == null: return node
+  if adapter.remove == null: return node
+  adapter.remove(node)
+  return node
+}
+
+/* Sisipkan node baru sebelum node `before`; `before == null` = append. */
+pub insertNode(container, node, before) {
+  if node == null: return node
+  adapter = runtime.host
+  if adapter == null: return node
+  parent = resolve(container)
+  if parent == null: return node
+  if before != null && adapter.insertBefore != null {
+    adapter.insertBefore(parent, node, before)
+  } else if adapter.append != null {
+    adapter.append(parent, node)
+  }
+  return node
+}
+
+/* Pindahkan node yang sudah ada; `before == null` = append. */
+pub moveNode(container, node, before) {
+  if node == null: return node
+  adapter = runtime.host
+  if adapter == null: return node
+  parent = resolve(container)
+  if parent == null: return node
+  if before != null && adapter.move != null {
+    adapter.move(parent, node, before)
+  } else if before != null && adapter.insertBefore != null {
+    adapter.insertBefore(parent, node, before)
+  } else if adapter.append != null {
+    adapter.append(parent, node)
+  }
+  return node
+}
+
+/* Terapkan hasil keyedDiff ke DOM. `prevNodes` sejajar dengan `prevKeys`;
+ * `createNode(key)` membuat node baru untuk key yang belum ada. Hasilnya
+ * array node sejajar dengan `nextKeys`. Node yang bertahan dipakai ulang,
+ * jadi event listener dan state di dalamnya tidak hilang. */
+pub keyedApply(container, prevKeys, nextKeys, prevNodes, createNode) {
+  diff = keyed.keyedDiff(prevKeys, nextKeys)
+
   i = 0
-  while i < prevKeys.length {
-    if keyIndex(nextKeys, prevKeys[i]) < 0 {
-      removes.push(prevKeys[i])
+  while i < diff.removes.length {
+    at = keyed.keyIndex(prevKeys, diff.removes[i])
+    if at >= 0 && at < prevNodes.length {
+      removeNode(prevNodes[at])
     }
     i = i + 1
   }
 
-  oldPositions = []
-  survivors = []
+  nodes = []
   i = 0
   while i < nextKeys.length {
-    at = keyIndex(prevKeys, nextKeys[i])
-    if at >= 0 {
-      oldPositions.push(at)
-      survivors.push(nextKeys[i])
+    at = keyed.keyIndex(prevKeys, nextKeys[i])
+    if at >= 0 && at < prevNodes.length {
+      nodes.push(prevNodes[at])
+    } else {
+      nodes.push(createNode(nextKeys[i]))
     }
-    i = i + 1
-  }
-  marks = lisMarks(oldPositions)
-  stableKeys = []
-  i = 0
-  while i < survivors.length {
-    if marks[i] { stableKeys.push(survivors[i]) }
     i = i + 1
   }
 
-  inserts = []
-  moves = []
-  before = null
-  i = nextKeys.length - 1
+  // Operations are applied from right to left so each `before` anchor is
+  // already attached to the container when the insertion happens.
+  i = diff.inserts.length - 1
   while i >= 0 {
-    key = nextKeys[i]
-    if keyIndex(prevKeys, key) < 0 {
-      inserts.push({ key: key, before: before })
-    } else if keyIndex(stableKeys, key) < 0 {
-      moves.push({ key: key, before: before })
+    op = diff.inserts[i]
+    at = keyed.keyIndex(nextKeys, op.key)
+    before = null
+    if op.before != null {
+      atBefore = keyed.keyIndex(nextKeys, op.before)
+      if atBefore >= 0 { before = nodes[atBefore] }
     }
-    before = key
+    if at >= 0 { insertNode(container, nodes[at], before) }
     i = i - 1
   }
-  return {
-    removes: removes,
-    inserts: reverseList(inserts),
-    moves: reverseList(moves)
+
+  i = diff.moves.length - 1
+  while i >= 0 {
+    op = diff.moves[i]
+    at = keyed.keyIndex(nextKeys, op.key)
+    before = null
+    if op.before != null {
+      atBefore = keyed.keyIndex(nextKeys, op.before)
+      if atBefore >= 0 { before = nodes[atBefore] }
+    }
+    if at >= 0 { moveNode(container, nodes[at], before) }
+    i = i - 1
   }
+
+  return nodes
 }
 
