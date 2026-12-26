@@ -135,7 +135,7 @@ legacySelector(target) {
   dot = target.indexOf(".")
   if dot > 0 {
     return "[id=\"@" + target.slice(0, dot) + "\"]" +
-      target.slice(dot, target.length)
+    target.slice(dot, target.length)
   }
   return "[id=\"@" + target + "\"]"
 }
@@ -147,10 +147,11 @@ handlerSelector(item) {
   if type(item) != "object": return ""
   target = item.marker
   if type(target) != "string" || target == "": return ""
-  if item.css == true || target.startsWith(".") || target.startsWith("#") ||
-     target.startsWith("[") || target.startsWith("*") {
-    if target.startsWith("@"): return "[id=\"" + target + "\"]"
-    return target
+  selector = [".", "#", "[", "*"]
+
+  for s in selector {
+    if item.css == true || target.startsWith(s):
+      return target.startsWith("@") ? "[id=\"{target}\"]" : target
   }
   return legacySelector(target)
 }
@@ -166,9 +167,9 @@ targetCandidates(target) {
     return out
   }
   if target.startsWith(".") || target.startsWith("#") || target.startsWith("[") ||
-     target.startsWith("*") || target.contains(" ") || target.contains(">") ||
-     target.contains("+") || target.contains("~") || target.contains(":") ||
-     target.contains(",") {
+  target.startsWith("*") || target.contains(" ") || target.contains(">") ||
+  target.contains("+") || target.contains("~") || target.contains(":") ||
+  target.contains(",") {
     out.push(target)
     return out
   }
@@ -370,7 +371,7 @@ pub renderScripts() {
       out = out + "<script>console.log(" + jsString(item.message) + ")</script>"
     } else {
       out = out + "<script>window.rupaScript(" + jsString(item.name) + ", " +
-            jsString(item.message) + ")</script>"
+      jsString(item.message) + ")</script>"
     }
   }
   return out
@@ -416,8 +417,8 @@ pub patchesJson() {
  */
 pub responseJson() {
   return "{\"patches\":" + json.stringify(runtime.texts) +
-         ",\"html\":" + json.stringify(runtime.htmls) +
-         ",\"scripts\":" + json.stringify(takeScripts()) + "}"
+  ",\"html\":" + json.stringify(runtime.htmls) +
+  ",\"scripts\":" + json.stringify(takeScripts()) + "}"
 }
 
 /* Normalisasi target marker: "abc" dan "@abc" sama-sama menjadi "@abc". */
