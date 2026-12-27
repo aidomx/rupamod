@@ -260,7 +260,6 @@ pub keyedDiff(prevKeys, nextKeys) {
  * node baru dibuat lewat createNode(key), sisanya dihapus/dipindah. */
 pub keyedApply(container, prevKeys, nextKeys, prevNodes, createNode) {
   diff = keyedDiff(prevKeys, nextKeys)
-  print("diff ins=%s moves=%s rem=%s\n", toString(diff.inserts.length), toString(diff.moves.length), toString(diff.removes.length))
 
   i = 0
   while i < diff.removes.length {
@@ -285,33 +284,33 @@ pub keyedApply(container, prevKeys, nextKeys, prevNodes, createNode) {
 
   parent = domQuery(container)
 
-  i = diff.inserts.length - 1
+  /* Tempatkan node dari kanan ke kiri. Anchor (0 = append) selalu node
+   * di sebelah kanan yang sudah masuk DOM lebih dulu. */
+  i = nextKeys.length - 1
+  anchor = 0
   while i >= 0 {
-    op = diff.inserts[i]
-    at = keyIndex(nextKeys, op.key)
-    before = 0
-    if op.before != null {
-      atBefore = keyIndex(nextKeys, op.before)
-      if atBefore >= 0 { before = nodes[atBefore] }
+    key = nextKeys[i]
+    at = keyIndex(prevKeys, key)
+    if at < 0 {
+      domInsertBefore(parent, nodes[i], anchor)
+    } else if movedKey(diff.moves, key) {
+      domMove(parent, nodes[i], anchor)
     }
-    if at >= 0 { domInsertBefore(parent, nodes[at], before) }
-    i = i - 1
-  }
-
-  i = diff.moves.length - 1
-  while i >= 0 {
-    op = diff.moves[i]
-    at = keyIndex(nextKeys, op.key)
-    before = 0
-    if op.before != null {
-      atBefore = keyIndex(nextKeys, op.before)
-      if atBefore >= 0 { before = nodes[atBefore] }
-    }
-    if at >= 0 { domMove(parent, nodes[at], before) }
+    anchor = nodes[i]
     i = i - 1
   }
 
   return nodes
+}
+
+/* True bila `key` ada di daftar move hasil keyedDiff. */
+movedKey(moves, key) {
+  i = 0
+  while i < moves.length {
+    if moves[i].key == key { return true }
+    i = i + 1
+  }
+  return false
 }
 
 /* Tidak ada langkah hydrate khusus: DOM sudah dirender server dan

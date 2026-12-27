@@ -703,34 +703,33 @@ pub keyedApply(container, prevKeys, nextKeys, prevNodes, createNode) {
     i = i + 1
   }
 
-  // Operations are applied from right to left so each `before` anchor is
-  // already attached to the container when the insertion happens.
-  i = diff.inserts.length - 1
+  /* Tempatkan node dari kanan ke kiri. Anchor selalu node di sebelah
+   * kanannya, dan node itu sudah masuk DOM lebih dulu. Karena itu anchor
+   * untuk insert maupun move selalu child yang sah. */
+  i = nextKeys.length - 1
+  anchor = null
   while i >= 0 {
-    op = diff.inserts[i]
-    at = keyed.keyIndex(nextKeys, op.key)
-    before = null
-    if op.before != null {
-      atBefore = keyed.keyIndex(nextKeys, op.before)
-      if atBefore >= 0 { before = nodes[atBefore] }
+    key = nextKeys[i]
+    at = keyed.keyIndex(prevKeys, key)
+    if at < 0 {
+      insertNode(container, nodes[i], anchor)
+    } else if movedKey(diff.moves, key) {
+      moveNode(container, nodes[i], anchor)
     }
-    if at >= 0 { insertNode(container, nodes[at], before) }
-    i = i - 1
-  }
-
-  i = diff.moves.length - 1
-  while i >= 0 {
-    op = diff.moves[i]
-    at = keyed.keyIndex(nextKeys, op.key)
-    before = null
-    if op.before != null {
-      atBefore = keyed.keyIndex(nextKeys, op.before)
-      if atBefore >= 0 { before = nodes[atBefore] }
-    }
-    if at >= 0 { moveNode(container, nodes[at], before) }
+    anchor = nodes[i]
     i = i - 1
   }
 
   return nodes
+}
+
+/* True bila `key` ada di daftar move hasil keyedDiff. */
+movedKey(moves, key) {
+  i = 0
+  while i < moves.length {
+    if moves[i].key == key { return true }
+    i = i + 1
+  }
+  return false
 }
 
