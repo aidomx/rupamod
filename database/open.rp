@@ -1,7 +1,8 @@
 // open.rp — Membuka koneksi database via DSN.
 // Validasi sesuai spec driver, lalu kembalikan object koneksi.
-// Saat ini belum ada I/O jaringan: status "ready" berarti DSN valid
-// dan parameter koneksi lengkap — siap disambungkan ke driver nyata.
+// `psql`, `mariadb`, dan `mysql` memakai driver native (bade/src/database.c).
+// Koneksi jaringan dibuka saat method pertama dipanggil, jadi `ok: true`
+// hanya berarti DSN valid. `nosql` masih deklaratif (belum ada driver).
 //
 // Format server : scheme://[user[:pass]@]host[:port]/database
 // Format sqlite : sqlite://file.db  atau  sqlite:///abs/path/file.db
@@ -9,6 +10,8 @@
 import dsn from ./dsn
 import driver from ./driver
 import sqlite from rupa
+import psql from rupa
+import mariadb from rupa
 
 // Nama database dari path: "/shop" -> "shop", "" -> ""
 dbName(path) {
@@ -29,7 +32,7 @@ openConn(u, spec) {
   if port == 0:
     port = spec.port
 
-  return {
+  conn = {
     ok: true,
     driver: u.scheme,
     host: u.host,
@@ -39,6 +42,21 @@ openConn(u, spec) {
     dsn: u.raw,
     status: "ready"
   }
+
+  // Method terikat ke parameter koneksi lewat receiver native:
+  // `c.exec(sql[, params])`, `c.query(sql[, params])`, `c.ping()`.
+  native = null
+  if u.scheme == "psql":
+    native = psql.connect(u.host, port, u.user, u.pass, dbName(u.path))
+  if u.scheme == "mariadb" || u.scheme == "mysql":
+    native = mariadb.connect(u.host, port, u.user, u.pass, dbName(u.path))
+
+  if native != null && native.ok:
+    conn.exec = native.exec
+    conn.query = native.query
+    conn.ping = native.ping
+
+  return conn
 }
 
 openSqlite(u) {

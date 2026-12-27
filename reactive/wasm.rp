@@ -1,0 +1,41 @@
+// Adapter WASM untuk `rupa.reactive`.
+//
+// Compiler WASM memilih file ini saat melihat `import ... from rupa.reactive`.
+// Implementasinya tetap di ./reactive (Rupa murni, tanpa modul native), jadi
+// modul tidak menarik stdlib interpreter ke WASM.
+//
+// Bentuk `export ... from ./x` (re-export) belum diturunkan ke IR murni, jadi
+// adapter ini memakai namespace import + wrapper tipis.
+//
+// `resource` tidak diekspor di sini karena memakai bentuk legacy
+// `async load()` yang belum didukung backend WASM.
+
+import * as impl from ./reactive
+
+pub signal(initial) {
+  return impl.signal(initial)
+}
+
+pub computed(compute) {
+  return impl.computed(compute)
+}
+
+pub effect(fn) {
+  return impl.effect(fn)
+}
+
+pub untrack(fn) {
+  return impl.untrack(fn)
+}
+
+pub batch(fn) {
+  return impl.batch(fn)
+}
+
+pub scope(fn) {
+  return impl.scope(fn)
+}
+
+pub onCleanup(fn) {
+  return impl.onCleanup(fn)
+}
