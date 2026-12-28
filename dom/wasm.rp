@@ -8,15 +8,40 @@
 // Target adalah DOM hasil SSR (elemen sudah ada). Selector `@nama`
 // diterjemahkan bridge menjadi `[id="@nama"]`.
 
+import * as reactive from ../reactive/wasm
 
-/* Cari elemen. Menerima selector CSS atau marker `@nama`. */
-pub query(target) {
-  return domQuery(target)
+/* String/truthiness mengikuti rupamod/dom/dom.rp. */
+asText(value) {
+  if value == null: return ""
+  return toString(value)
 }
 
-/* Set teks elemen yang dicari lewat selector. */
+truthy(value) {
+  if value == null: return false
+  if value == false: return false
+  if value == 0: return false
+  if value == "": return false
+  return true
+}
+
+/* Selector string -> node; node handle (angka) diteruskan apa adanya.
+ * `type()` belum didukung backend WASM, jadi string dikenali lewat
+ * kesamaan dengan toString(dirinya). */
+resolve(target) {
+  if target == null: return 0
+  if target == toString(target):
+    return domQuery(target)
+  return target
+}
+
+/* Cari elemen. Menerima selector CSS, marker `@nama`, atau node handle. */
+pub query(target) {
+  return resolve(target)
+}
+
+/* Set teks elemen. */
 pub text(target, value) {
-  node = domQuery(target)
+  node = resolve(target)
   domSetText(node, value)
   return node
 }
@@ -29,7 +54,7 @@ pub textNode(node, value) {
 
 /* Set atau hapus (value null) atribut lewat selector. */
 pub attr(target, name, value) {
-  node = domQuery(target)
+  node = resolve(target)
   domSetAttr(node, name, value)
   return node
 }
@@ -42,7 +67,7 @@ pub attrNode(node, name, value) {
 
 /* Set properti DOM (value/checked/disabled/hidden) lewat selector. */
 pub prop(target, name, value) {
-  node = domQuery(target)
+  node = resolve(target)
   domSetProp(node, name, value)
   return node
 }
@@ -55,7 +80,7 @@ pub propNode(node, name, value) {
 
 /* Pasang listener event pada elemen yang dicari lewat selector. */
 pub on(target, event, handler) {
-  node = domQuery(target)
+  node = resolve(target)
   domOn(node, event, handler)
   return node
 }
@@ -68,14 +93,14 @@ pub onNode(node, event, handler) {
 
 /* Lepas listener event pada elemen yang dicari lewat selector. */
 pub off(target, event) {
-  node = domQuery(target)
+  node = resolve(target)
   domOff(node, event)
   return node
 }
 
 /* Baca properti value input/select; null bila node tidak punya value. */
 pub value(target) {
-  return domValue(domQuery(target))
+  return domValue(resolve(target))
 }
 
 /* Buat elemen baru (belum ditempel). */
@@ -90,7 +115,7 @@ pub createText(value) {
 
 /* Tambah child ke elemen yang dicari lewat selector. */
 pub append(target, child) {
-  parent = domQuery(target)
+  parent = resolve(target)
   domAppend(parent, child)
   return parent
 }
@@ -109,14 +134,14 @@ pub remove(node) {
 
 /* Kosongkan isi elemen (textContent = ""), termasuk child-nya. */
 pub clear(target) {
-  node = domQuery(target)
+  node = resolve(target)
   domSetText(node, "")
   return node
 }
 
 /* Fokus ke elemen. */
 pub focus(target) {
-  node = domQuery(target)
+  node = resolve(target)
   domFocus(node)
   return node
 }
@@ -129,20 +154,107 @@ pub removeNode(node) {
 
 /* Sisipkan node baru sebelum node `before`; `before` 0 = append. */
 pub insertNode(container, node, before) {
-  parent = domQuery(container)
+  parent = resolve(container)
   domInsertBefore(parent, node, before)
   return node
 }
 
 /* Pindahkan node yang sudah ada; `before` 0 = append. */
 pub moveNode(container, node, before) {
-  parent = domQuery(container)
+  parent = resolve(container)
   domMove(parent, node, before)
   return node
 }
 
-/* Keyed diff + LIS. Disalin dari keyed.rp karena adapter WASM tidak
- * mendukung impor relatif; jaga keduanya tetap sama. */
+/* Kehadiran class: true menambah, false melepas. */
+pub toggleClass(target, name, on) {
+  node = resolve(target)
+  domToggleClass(node, name, on)
+  return node
+}
+
+pub addClass(target, name) {
+  node = resolve(target)
+  domToggleClass(node, name, true)
+  return node
+}
+
+pub removeClass(target, name) {
+  node = resolve(target)
+  domToggleClass(node, name, false)
+  return node
+}
+
+/* Binding reaktif: teks/atribut/class mengikuti signal atau computed.
+ * Mengembalikan dispose() dari effect (lihat rupamod/reactive/wasm.rp). */
+pub bindText(target, source) {
+  return reactive.effect(() => {
+    text(target, source.get())
+  })
+}
+
+pub bindAttr(target, name, source) {
+  return reactive.effect(() => {
+    attr(target, name, source.get())
+  })
+}
+
+pub bindClass(target, name, source) {
+  return reactive.effect(() => {
+    node = resolve(target)
+    domToggleClass(node, name, truthy(source.get()))
+  })
+}
+
+/* Two-way input/textarea/select: signal -> value, input -> signal.
+ * Handler membaca domValue(node) karena event payload belum diteruskan ke
+ * handler WASM; dispose() melepas effect dan listener. */
+pub bindValue(target, source) {
+  node = resolve(target)
+  handler = () => {
+    value = domValue(node)
+    if value != null {
+      source.set(asText(value))
+    }
+  }
+  domOn(node, "input", handler)
+  stop = reactive.effect(() => {
+    domSetProp(node, "value", asText(source.get()))
+  })
+  done = { v: false }
+  dispose = () => {
+    if done.v { return }
+    done.v = true
+    stop()
+    domOff(node, "input")
+  }
+  reactive.onCleanup(dispose)
+  return dispose
+}
+
+/* Two-way checkbox: signal -> checked, change -> signal. */
+pub bindChecked(target, source) {
+  node = resolve(target)
+  handler = () => {
+    source.set(domChecked(node))
+  }
+  domOn(node, "change", handler)
+  stop = reactive.effect(() => {
+    domSetProp(node, "checked", truthy(source.get()))
+  })
+  done = { v: false }
+  dispose = () => {
+    if done.v { return }
+    done.v = true
+    stop()
+    domOff(node, "change")
+  }
+  reactive.onCleanup(dispose)
+  return dispose
+}
+
+/* Keyed diff + LIS. Disalin dari keyed.rp agar adapter WASM tetap mandiri
+ * dari modul keyed server. */
 keyIndex(keys, key) {
   i = 0
   while i < keys.length {
@@ -282,7 +394,7 @@ pub keyedApply(container, prevKeys, nextKeys, prevNodes, createNode) {
     i = i + 1
   }
 
-  parent = domQuery(container)
+  parent = resolve(container)
 
   /* Tempatkan node dari kanan ke kiri. Anchor (0 = append) selalu node
    * di sebelah kanan yang sudah masuk DOM lebih dulu. */
